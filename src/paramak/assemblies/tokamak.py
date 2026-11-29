@@ -506,6 +506,8 @@ def tokamak(
             extra_intersect_shapes are used where they are and are not rotated.
             Must be between -360 and 360. Defaults to 0.
         extra_cut_shapes: A list of extra shapes to cut the reactor with. Defaults to [].
+            When cutting splits a layer or segment into multiple solids, the parts
+            are named "<original part name>_1", "<original part name>_2", and so on.
         extra_intersect_shapes: A list of extra shapes to intersect the reactor with. Defaults to [].
         colors (dict, optional): the colors to assign to the assembly parts. Defaults to {}.
             Each dictionary entry should be a key that matches the assembly part name
