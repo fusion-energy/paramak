@@ -5,6 +5,8 @@ import cadquery as cq
 import pytest
 
 import paramak
+import re
+from paramak.utils import split_part_names
 
 TOKAMAK_RADIAL_BUILD = [
     (paramak.LayerType.GAP, 10),
@@ -159,11 +161,7 @@ def test_divertor_is_split_into_one_solid_per_overlapped_segment():
     parts_after = {child.name: child.toCompound() for child in with_divertor.children}
 
     def volume_after(name):
-        return sum(
-            part.Volume()
-            for part_name, part in parts_after.items()
-            if part_name == name or (part_name.startswith(f"{name}_") and part_name[len(name) + 1 :].isdigit())
-        )
+        return sum(parts_after[n].Volume() for n in split_part_names(name, parts_after))
 
     cut_segments = [
         name
@@ -187,6 +185,6 @@ def test_cut_layers_are_split_into_individually_named_parts(reactor):
     result = function(radial_build=radial_build, rotation_angle=90, extra_cut_shapes=[cutter])
 
     layer_parts = [child for child in result.children if child.name.startswith("layer_")]
-    assert any(child.name.count("_") >= 2 for child in layer_parts)
+    assert any(re.fullmatch(r"layer_\d+_\d+", child.name) for child in layer_parts)
     for child in layer_parts:
         assert len(child.toCompound().Solids()) == 1

@@ -4,6 +4,7 @@
 import warnings
 
 import cadquery as cq
+from paramak.utils import split_part_names
 
 
 class Assembly(cq.Assembly):
@@ -76,6 +77,12 @@ class Assembly(cq.Assembly):
 
         self._copy_metadata(new_assembly)
         return new_assembly
+
+    def parts_from(self, name):
+        """All part names that came from the original part `name`, including
+        numbered parts (`name_1`, `name_2`, ...) created when a cut split it
+        into several solids."""
+        return split_part_names(name, self.names())
 
     def split_solids(self):
         """

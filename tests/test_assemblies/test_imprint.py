@@ -16,7 +16,6 @@ so its build has a 2 cm gap between the two, taken off the plasma.
 """
 
 import importlib
-import re
 from collections import defaultdict
 from pathlib import Path
 
@@ -27,6 +26,7 @@ from cadquery.occ_impl.assembly import imprint
 import paramak
 
 from .test_utils import transport_particles_on_h5m_geometry
+from paramak.utils import split_part_names
 
 L = paramak.LayerType
 
@@ -317,15 +317,10 @@ def test_imprinting_adds_no_solids(imprinted):
 def test_neighbouring_parts_share_faces(imprinted):
     names, _solid_count, _shape, _origins, shared, expected_pairs = imprinted
 
-    def matching_parts(name):
-        if name in names:
-            return {name}
-        return {part for part in names if re.fullmatch(rf"{re.escape(name)}_\d+", part)}
-
     missing = []
     for first, second in expected_pairs:
-        first_parts = matching_parts(first)
-        second_parts = matching_parts(second)
+        first_parts = set(split_part_names(first, names))
+        second_parts = set(split_part_names(second, names))
         if not first_parts or not second_parts:
             missing.append((first, second, "expected part name not found"))
         elif not any(tuple(sorted((a, b))) in shared for a in first_parts for b in second_parts):

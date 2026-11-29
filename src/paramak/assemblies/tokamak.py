@@ -701,7 +701,7 @@ def tokamak(
         my_assembly.add_split_solids(entry, name=name, color=cq.Color(*color))
 
     validate_unique_assembly_names(
-        [*my_assembly.names(), "plasma"], "tokamak()"
+        [*my_assembly.names(), "plasma", VACUUM_NAME], "tokamak()"
     )
 
     my_assembly.add(plasma, name="plasma", color=cq.Color(*resolve_assembly_color("plasma", None, colors)))
