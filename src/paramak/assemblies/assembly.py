@@ -1,14 +1,19 @@
 # Creates an assembly class that inherits from cadquery's assembly class
-# and adds a few convenience methods names(), rename() and split_solids()
+# and adds convenience methods for naming, provenance, and splitting solids.
 
+import math
 import warnings
 
 import cadquery as cq
-from paramak.utils import split_part_names
+from paramak.utils import validate_unique_assembly_names
 
 
 class Assembly(cq.Assembly):
     """Nested assembly of Workplane and Shape objects defining their relative positions."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._parts_by_origin = {}
 
     elongation = None
     triangularity = None
@@ -75,6 +80,10 @@ class Assembly(cq.Assembly):
             leaf = full_path.split('/')[-1]
             new_assembly.add(obj, name=remap.get(leaf, leaf), color=color, loc=loc)
 
+        for origin, parts in self._parts_by_origin.items():
+            new_origin = new if origin == old else origin
+            new_assembly._parts_by_origin[new_origin] = [remap.get(part, part) for part in parts]
+
         self._copy_metadata(new_assembly)
         return new_assembly
 
@@ -82,7 +91,9 @@ class Assembly(cq.Assembly):
         """All part names that came from the original part `name`, including
         numbered parts (`name_1`, `name_2`, ...) created when a cut split it
         into several solids."""
-        return split_part_names(name, self.names())
+        if name in self._parts_by_origin:
+            return list(self._parts_by_origin[name])
+        return [name] if name in self.names() else []
 
     def split_solids(self):
         """
@@ -101,12 +112,18 @@ class Assembly(cq.Assembly):
         for part in self:
             obj, full_path, loc, color = part
             leaf_name = full_path.split('/')[-1]
-            new_assembly.add_split_solids(obj, leaf_name, color, loc)
+            new_assembly._add_split_solids(obj, leaf_name, color, loc)
 
+        for origin, parts in self._parts_by_origin.items():
+            new_assembly._parts_by_origin[origin] = [
+                new_part
+                for part in parts
+                for new_part in new_assembly.parts_from(part)
+            ]
         self._copy_metadata(new_assembly)
         return new_assembly
 
-    def add_split_solids(self, obj, name, color=None, loc=None):
+    def _add_split_solids(self, obj, name, color=None, loc=None):
         """Adds an object directly if it has at most one solid, or adds each
         solid with a numbered name if the object contains multiple solids."""
         if isinstance(obj, cq.Workplane):
@@ -116,14 +133,42 @@ class Assembly(cq.Assembly):
             solids = obj.Solids()
             plane = None
         else:
+            validate_unique_assembly_names(
+                [*self.names(), name], "Assembly", "Please choose a unique name for every assembly part."
+            )
             self.add(obj, name=name, color=color, loc=loc)
             return
 
         if len(solids) <= 1:
+            validate_unique_assembly_names(
+                [*self.names(), name], "Assembly", "Please choose a unique name for every assembly part."
+            )
             self.add(obj, name=name, color=color, loc=loc)
+            self._parts_by_origin[name] = [name]
             return
+
+        def sort_key(solid):
+            center = solid.Center()
+            bounds = solid.BoundingBox()
+            return (
+                round(center.z, 9),
+                round(math.hypot(center.x, center.y), 9),
+                round(bounds.xmin, 9),
+                round(bounds.ymin, 9),
+                round(bounds.zmin, 9),
+                round(bounds.xmax, 9),
+                round(bounds.ymax, 9),
+                round(bounds.zmax, 9),
+            )
+
+        solids = sorted(solids, key=sort_key)
+        split_names = [f"{name}_{idx}" for idx in range(1, len(solids) + 1)]
+        validate_unique_assembly_names(
+            [*self.names(), *split_names], "Assembly", "Please choose a unique name for every assembly part."
+        )
 
         for idx, solid in enumerate(solids, start=1):
             split_name = f"{name}_{idx}"
             split_obj = cq.Workplane(plane).add(solid) if plane is not None else solid
             self.add(split_obj, name=split_name, color=color, loc=loc)
+        self._parts_by_origin[name] = split_names

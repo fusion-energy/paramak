@@ -6,7 +6,6 @@ from enum import Enum
 
 import numpy as np
 from cadquery import Workplane
-import re
 
 
 class LayerType(Enum):
@@ -440,14 +439,16 @@ def validate_vertical_build_names(vertical_build, reactor_name):
         )
 
 
-def validate_unique_assembly_names(names, reactor_name):
+def validate_unique_assembly_names(
+    names, reactor_name, duplicate_guidance="Please rename the repeated layers in radial_build."
+):
     duplicates = [name for name, count in Counter(names).items() if count > 1]
     if duplicates:
         duplicate_names = ", ".join(sorted(duplicates))
         raise ValueError(
             f"Unique names are required for {reactor_name}. "
             f"The following names are duplicated in the assembly: {duplicate_names}. "
-            "Please rename the repeated layers in radial_build."
+            f"{duplicate_guidance}"
         )
 
 
@@ -521,10 +522,3 @@ def resolve_assembly_color(
     if layer_index is not None:
         return DEFAULT_LAYER_COLORS[layer_index % len(DEFAULT_LAYER_COLORS)]
     return (0.5, 0.5, 0.5)
-
-
-def split_part_names(name, names):
-    """Return the names in `names` that came from the original part `name`:
-    `name` itself, or `name_1`, `name_2`, ... created when a cut split it."""
-    pattern = re.compile(rf"{re.escape(name)}(_\d+)?")
-    return [n for n in names if pattern.fullmatch(n)]

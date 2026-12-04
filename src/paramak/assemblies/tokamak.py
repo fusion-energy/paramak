@@ -401,11 +401,13 @@ def tokamak_from_plasma(
         extra_cut_shapes: A list of extra shapes to cut the reactor with. Defaults to [].
             When cutting splits a layer or segment into multiple solids, the parts
             are named "<original part name>_1", "<original part name>_2", and so on.
+            The vacuum remains one assembly part even if a cut leaves it with multiple solids.
         extra_intersect_shapes: A list of extra shapes to intersect the reactor with. Defaults to [].
         colors (dict, optional): the colors to assign to the assembly parts. Defaults to {}.
             Each dictionary entry should be a key that matches the assembly part name
             (e.g. 'plasma', or 'layer_1') and a tuple of 3 or 4 floats between 0 and 1
-            representing the RGB or RGBA values.
+            representing the RGB or RGBA values. For split parts, use the original
+            name (for example, ``layer_3`` colors all ``layer_3_N`` parts).
         poloidal_build: optional poloidal segmentation of the layers. A list
             with one entry per radial_build entry after the plasma, ordered
             from the plasma outwards, so each entry covers the matching
@@ -508,11 +510,13 @@ def tokamak(
         extra_cut_shapes: A list of extra shapes to cut the reactor with. Defaults to [].
             When cutting splits a layer or segment into multiple solids, the parts
             are named "<original part name>_1", "<original part name>_2", and so on.
+            The vacuum remains one assembly part even if a cut leaves it with multiple solids.
         extra_intersect_shapes: A list of extra shapes to intersect the reactor with. Defaults to [].
         colors (dict, optional): the colors to assign to the assembly parts. Defaults to {}.
             Each dictionary entry should be a key that matches the assembly part name
             (e.g. 'plasma', or 'layer_1') and a tuple of 3 or 4 floats between 0 and 1
-            representing the RGB or RGBA values.
+            representing the RGB or RGBA values. For split parts, use the original
+            name (for example, ``layer_3`` colors all ``layer_3_N`` parts).
         poloidal_build: optional poloidal segmentation of the layers. A list
             with one entry per radial_build entry after the plasma, ordered
             from the plasma outwards, so each entry covers the matching
@@ -700,15 +704,12 @@ def tokamak(
         )
         for cutter in cutters:
             entry = entry.cut(cutter)
-        my_assembly.add_split_solids(entry, name=name, color=cq.Color(*color))
-
-    validate_unique_assembly_names(
-        [*my_assembly.names(), "plasma", VACUUM_NAME], "tokamak()"
-    )
+        my_assembly._add_split_solids(entry, name=name, color=cq.Color(*color))
 
     my_assembly.add(plasma, name="plasma", color=cq.Color(*resolve_assembly_color("plasma", None, colors)))
     # the extra cut shapes are added whole and can reach into the vacuum, the
-    # extra intersect shapes only take parts of the layers
+    # extra intersect shapes only take parts of the layers. Keep the vacuum as
+    # one semantic part even if a cutter gives it several solids.
     vacuum = named_part(cut_vacuum(vacuum.vals(), extra_cut_shapes, plasma), VACUUM_NAME)
     my_assembly.add(vacuum, name=VACUUM_NAME, color=cq.Color(*resolve_assembly_color(VACUUM_NAME, None, colors)))
 

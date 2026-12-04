@@ -84,6 +84,47 @@ def test_split_solids():
     assert split.names() == ['multi_1', 'multi_2', 'single']
 
 
+def test_parts_from_uses_recorded_split_names():
+    multi_solid = cq.Compound.makeCompound([
+        cq.Workplane().transformed(offset=(5, 0, 0)).sphere(1).val(),
+        cq.Workplane().transformed(offset=(0, 0, 5)).sphere(1).val(),
+        cq.Workplane().transformed(offset=(2, 0, 0)).sphere(1).val(),
+    ])
+    assembly = Assembly()
+    assembly._add_split_solids(multi_solid, "layer")
+    assembly.add(cq.Workplane().box(1, 1, 1), name="single")
+
+    assert assembly.parts_from("layer") == ["layer_1", "layer_2", "layer_3"]
+    solids = {name.split("/")[-1]: obj for obj, name, _loc, _color in assembly}
+    centers = [solids[name].Center() for name in assembly.parts_from("layer")]
+    assert [center.z for center in centers] == pytest.approx([0, 0, 5])
+    assert [center.x for center in centers] == pytest.approx([2, 5, 0])
+    assert assembly.parts_from("single") == ["single"]
+    assert assembly.parts_from("missing") == []
+
+
+def test_parts_from_does_not_infer_a_split_from_a_user_name_suffix():
+    assembly = Assembly()
+    assembly.add(cq.Workplane().box(1, 1, 1), name="add_extra_cut_shape_1")
+
+    assert assembly.parts_from("add_extra_cut_shape") == []
+    assert assembly.parts_from("add_extra_cut_shape_1") == ["add_extra_cut_shape_1"]
+
+
+def test_split_name_collision_raises_paramak_error_before_adding_parts():
+    multi_solid = cq.Compound.makeCompound([
+        cq.Workplane().sphere(1).val(),
+        cq.Workplane().transformed(offset=(0, 0, 5)).sphere(1).val(),
+    ])
+    assembly = Assembly()
+    assembly.add(cq.Workplane().box(1, 1, 1), name="a_1")
+
+    with pytest.raises(ValueError, match="Unique names are required for Assembly.*a_1"):
+        assembly._add_split_solids(multi_solid, "a")
+
+    assert assembly.names() == ["a_1"]
+
+
 def test_rename_single_and_chain():
     assembly = Assembly()
     assembly.add(cq.Workplane().box(1, 1, 1), name="layer_1")

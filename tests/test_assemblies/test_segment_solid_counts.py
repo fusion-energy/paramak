@@ -1,12 +1,12 @@
 """Checks the number of solids made by poloidal_build and toroidal_build, so
 segments are single solids with no fragments or slivers left over."""
 
+import re
+
 import cadquery as cq
 import pytest
 
 import paramak
-import re
-from paramak.utils import split_part_names
 
 TOKAMAK_RADIAL_BUILD = [
     (paramak.LayerType.GAP, 10),
@@ -161,7 +161,7 @@ def test_divertor_is_split_into_one_solid_per_overlapped_segment():
     parts_after = {child.name: child.toCompound() for child in with_divertor.children}
 
     def volume_after(name):
-        return sum(parts_after[n].Volume() for n in split_part_names(name, parts_after))
+        return sum(parts_after[n].Volume() for n in with_divertor.parts_from(name))
 
     cut_segments = [
         name

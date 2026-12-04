@@ -26,7 +26,6 @@ from cadquery.occ_impl.assembly import imprint
 import paramak
 
 from .test_utils import transport_particles_on_h5m_geometry
-from paramak.utils import split_part_names
 
 L = paramak.LayerType
 
@@ -293,6 +292,11 @@ def imprinted(request):
     reactor = build()
 
     names = [name.split("/")[-1] for _, name, _, _ in reactor]
+    parts_by_origin = {
+        name: set(reactor.parts_from(name))
+        for pair in expected_pairs
+        for name in pair
+    }
     solid_count = sum(len(obj.moved(loc).Solids()) for obj, _, loc, _ in reactor)
 
     shape, origins = imprint(reactor)
@@ -303,26 +307,28 @@ def imprinted(request):
             parts_on_face[face].update(origin.split("/")[-1] for origin in solid_origins)
     shared = {tuple(sorted(parts)) for parts in parts_on_face.values() if len(parts) == 2}
 
-    return names, solid_count, shape, origins, shared, expected_pairs
+    return names, solid_count, shape, origins, shared, expected_pairs, parts_by_origin
 
 
 def test_imprinting_adds_no_solids(imprinted):
     "overlapping parts would gain a solid for the region they share"
-    _names, solid_count, shape, origins, _shared, _expected = imprinted
+    _names, solid_count, shape, origins, _shared, _expected, _parts_by_origin = imprinted
     assert len(shape.Solids()) == solid_count
     overlaps = [solid_origins for solid_origins in origins.values() if len(solid_origins) > 1]
     assert overlaps == []
 
 
 def test_neighbouring_parts_share_faces(imprinted):
-    names, _solid_count, _shape, _origins, shared, expected_pairs = imprinted
+    _names, _solid_count, _shape, _origins, shared, expected_pairs, parts_by_origin = imprinted
 
     missing = []
     for first, second in expected_pairs:
-        first_parts = set(split_part_names(first, names))
-        second_parts = set(split_part_names(second, names))
+        first_parts = parts_by_origin[first]
+        second_parts = parts_by_origin[second]
         if not first_parts or not second_parts:
             missing.append((first, second, "expected part name not found"))
+        # A cut can split either neighbour, so any surviving pieces that share
+        # a face satisfy the intended adjacency.
         elif not any(tuple(sorted((a, b))) in shared for a in first_parts for b in second_parts):
             missing.append((first, second, "no split parts share a face"))
 

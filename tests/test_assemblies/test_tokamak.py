@@ -4,7 +4,6 @@ import cadquery as cq
 import pytest
 
 import paramak
-from paramak.utils import split_part_names
 
 
 def test_colors():
@@ -464,7 +463,7 @@ def test_poloidal_build_with_divertor_conserves_volume():
     no_divertor_volumes = volumes(segmented_no_divertor)
 
     def volume_after(name):
-        return sum(segmented_volumes[n] for n in split_part_names(name, segmented_volumes))
+        return sum(segmented_volumes[n] for n in segmented.parts_from(name))
 
     module_names = [name for name in no_divertor_volumes if "_module_" in name]
     assert len(module_names) == 3 * number_of_modules

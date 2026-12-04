@@ -442,6 +442,7 @@ Naming spherical tokamak parts
 ------------------------------
 
 - Every part in the assembly has a name, used when assigning material tags and per-part colors. By default layers are named ``layer_1``, ``layer_2`` ... working outwards and the plasma is named ``plasma``. The name of every part can be listed with ``my_reactor.names()``.
+- If an ``extra_cut_shapes`` cut splits a layer or segment into multiple solids, those solids are named ``<original name>_1``, ``<original name>_2``, and so on. These names can be used as individual material tags; colors are assigned using the original part name (for example, ``colors={"layer_3": ...}`` colors every ``layer_3_N`` part). The vacuum remains one assembly part even if it contains multiple solids after a cut.
 - There are two ways to give layers meaningful names: add an optional name (a string) as the third element of a ``radial_build`` layer tuple, or rename parts after building with ``rename(old, new)``.
 - Unlike the tokamak, the layers of a spherical tokamak do not revolve around the plasma: the inboard layers are concentric cylinders (the central column) and the outboard layers are the blanket. Every radial solid layer is therefore its own part and is named directly from its ``radial_build`` entry. Names are only supported in the ``radial_build``, not the ``vertical_build``.
 
