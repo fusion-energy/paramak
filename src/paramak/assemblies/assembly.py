@@ -36,10 +36,12 @@ class Assembly(cq.Assembly):
     def rename(self, old: str, new: str):
         """Returns a new Assembly with the part(s) named ``old`` renamed to ``new``.
 
-        Matches either a single part whose name equals ``old``, or a group of
-        solids produced by :meth:`split_solids` that share ``old`` as a base
-        name (``old_1``, ``old_2`` ...). In the group case each member is
-        renamed to ``new_1``, ``new_2`` ... preserving the original numbering.
+        Matches either a single part whose name equals ``old``, or the group of
+        parts recorded as coming from ``old`` (see :meth:`parts_from`): the
+        pieces of a part split by a cut or by :meth:`split_solids`, or the
+        numbered extra shapes that share ``old`` as their name. In the group
+        case each member ``old_1``, ``old_2`` ... is renamed to ``new_1``,
+        ``new_2`` ... preserving the original numbering.
 
         Args:
             old: the existing part name (or split-solid base name) to replace.
@@ -47,19 +49,20 @@ class Assembly(cq.Assembly):
 
         Raises:
             ValueError: if a resulting name would collide with another part,
-                because cadquery assembly names must be unique.
+                because cadquery assembly names must be unique, or if ``new``
+                is already the recorded original name of other parts.
         """
         leaf_names = self.names()
 
         if old in leaf_names:
             remap = {old: new}
         else:
-            # fall back to a split_solids() group sharing ``old`` as base name
-            remap = {}
-            for leaf in leaf_names:
-                base, separator, suffix = leaf.rpartition('_')
-                if separator and base == old and suffix.isdigit():
-                    remap[leaf] = f'{new}_{suffix}'
+            # a recorded group, members that were renamed on their own are left alone
+            remap = {
+                part: f'{new}{part[len(old):]}'
+                for part in self._parts_by_origin.get(old, [])
+                if part in leaf_names and part.startswith(f'{old}_')
+            }
 
         if not remap:
             warnings.warn(f'Part with name {old} not found')
@@ -74,6 +77,11 @@ class Assembly(cq.Assembly):
                     f'Cannot rename to {target!r}, that name already exists in the '
                     'assembly and assembly names must be unique.'
                 )
+        if new != old and new in self._parts_by_origin:
+            raise ValueError(
+                f'Cannot rename to {new!r}, that name is already the original name of '
+                f'{self._parts_by_origin[new]}, so parts_from({new!r}) would be ambiguous.'
+            )
 
         new_assembly = Assembly()
         for obj, full_path, loc, color in self:
@@ -81,7 +89,7 @@ class Assembly(cq.Assembly):
             new_assembly.add(obj, name=remap.get(leaf, leaf), color=color, loc=loc)
 
         for origin, parts in self._parts_by_origin.items():
-            new_origin = new if origin == old else origin
+            new_origin = new if origin == old else remap.get(origin, origin)
             new_assembly._parts_by_origin[new_origin] = [remap.get(part, part) for part in parts]
 
         self._copy_metadata(new_assembly)
@@ -90,7 +98,7 @@ class Assembly(cq.Assembly):
     def parts_from(self, name):
         """All part names that came from the original part `name`, including
         numbered parts (`name_1`, `name_2`, ...) created when a cut split it
-        into several solids."""
+        into several solids, or the numbered extra shapes that share `name`."""
         if name in self._parts_by_origin:
             return list(self._parts_by_origin[name])
         return [name] if name in self.names() else []
@@ -172,3 +180,8 @@ class Assembly(cq.Assembly):
             split_obj = cq.Workplane(plane).add(solid) if plane is not None else solid
             self.add(split_obj, name=split_name, color=color, loc=loc)
         self._parts_by_origin[name] = split_names
+
+    def _record_origin(self, origin, part):
+        """Records that the part named ``part`` came from ``origin``, for
+        parts_from() and rename()."""
+        self._parts_by_origin.setdefault(origin, []).append(part)

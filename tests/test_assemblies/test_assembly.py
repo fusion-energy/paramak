@@ -169,3 +169,43 @@ def test_rename_split_solid_group():
 
     renamed = split.rename("coil", "tf coil")
     assert renamed.names() == ["tf coil_1", "tf coil_2"]
+
+
+def test_rename_does_not_treat_a_user_name_suffix_as_a_group():
+    assembly = Assembly()
+    assembly.add(cq.Workplane().box(1, 1, 1), name="blanket_1")
+
+    with pytest.warns(UserWarning):
+        result = assembly.rename("blanket", "breeder")
+
+    assert result.names() == ["blanket_1"]
+
+
+def test_rename_recorded_split_group():
+    multi_solid = cq.Compound.makeCompound([
+        cq.Workplane().sphere(1).val(),
+        cq.Workplane().transformed(offset=(0, 0, 5)).sphere(1).val(),
+    ])
+    assembly = Assembly()
+    assembly._add_split_solids(multi_solid, "layer")
+    assembly.add(cq.Workplane().moveTo(10, 0).box(1, 1, 1), name="layer_3")
+
+    renamed = assembly.rename("layer", "first wall")
+
+    # layer_3 is a separate part, not a piece of the split layer
+    assert renamed.names() == ["first wall_1", "first wall_2", "layer_3"]
+    assert renamed.parts_from("first wall") == ["first wall_1", "first wall_2"]
+    assert renamed.parts_from("layer") == []
+
+
+def test_rename_onto_a_recorded_original_name_raises():
+    multi_solid = cq.Compound.makeCompound([
+        cq.Workplane().sphere(1).val(),
+        cq.Workplane().transformed(offset=(0, 0, 5)).sphere(1).val(),
+    ])
+    assembly = Assembly()
+    assembly._add_split_solids(multi_solid, "layer")
+    assembly.add(cq.Workplane().moveTo(10, 0).box(1, 1, 1), name="other")
+
+    with pytest.raises(ValueError, match="parts_from"):
+        assembly.rename("other", "layer")
