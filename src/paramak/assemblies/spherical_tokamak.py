@@ -391,7 +391,8 @@ def spherical_tokamak_from_plasma(
             Must be between -360 and 360. Defaults to 0.
         extra_cut_shapes: A list of extra shapes to cut the reactor with. Defaults to [].
             When cutting splits a layer or segment into multiple solids, the parts
-            are named "<original part name>_1", "<original part name>_2", and so on.
+            are named "<original part name>_1", "<original part name>_2", and so on,
+            numbered by height, then distance from the z axis, then angle around it.
             The vacuum remains one assembly part even if a cut leaves it with multiple solids.
         extra_intersect_shapes: A list of extra shapes to intersect the reactor with. Defaults to [].
             The intersect shapes are also cut out of the layers, so they can split a
@@ -500,7 +501,8 @@ def spherical_tokamak(
             Must be between -360 and 360. Defaults to 0.
         extra_cut_shapes: A list of extra shapes to cut the reactor with. Defaults to [].
             When cutting splits a layer or segment into multiple solids, the parts
-            are named "<original part name>_1", "<original part name>_2", and so on.
+            are named "<original part name>_1", "<original part name>_2", and so on,
+            numbered by height, then distance from the z axis, then angle around it.
             The vacuum remains one assembly part even if a cut leaves it with multiple solids.
         extra_intersect_shapes: A list of extra shapes to intersect the reactor with. Defaults to [].
             The intersect shapes are also cut out of the layers, so they can split a

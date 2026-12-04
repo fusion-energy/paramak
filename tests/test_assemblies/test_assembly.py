@@ -1,3 +1,5 @@
+import math
+
 import cadquery as cq
 import pytest
 
@@ -209,3 +211,23 @@ def test_rename_onto_a_recorded_original_name_raises():
 
     with pytest.raises(ValueError, match="parts_from"):
         assembly.rename("other", "layer")
+
+
+def test_split_pieces_are_numbered_around_the_axis_ignoring_noise():
+    # pieces at the same height and radius, with tiny height differences in the
+    # opposite order to their angle, like the noise in OCC's centre of mass
+    angles = [0, 90, 180, 270]
+    heights = [4e-6, 3e-6, 2e-6, -1e-6]
+    pieces = [
+        cq.Workplane()
+        .transformed(offset=(10 * math.cos(math.radians(angle)), 10 * math.sin(math.radians(angle)), z))
+        .sphere(1)
+        .val()
+        for angle, z in zip(angles, heights)
+    ]
+    assembly = Assembly()
+    assembly._add_split_solids(cq.Compound.makeCompound(pieces[::-1]), "layer")
+
+    solids = {name.split("/")[-1]: obj for obj, name, _loc, _color in assembly}
+    centers = [solids[name].Center() for name in assembly.parts_from("layer")]
+    assert [round(math.degrees(math.atan2(c.y, c.x))) % 360 for c in centers] == angles

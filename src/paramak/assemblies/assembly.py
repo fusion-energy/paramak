@@ -132,7 +132,10 @@ class Assembly(cq.Assembly):
 
     def _add_split_solids(self, obj, name, color=None, loc=None):
         """Adds an object directly if it has at most one solid, or adds each
-        solid with a numbered name if the object contains multiple solids."""
+        solid with a numbered name if the object contains multiple solids.
+
+        The solids are numbered from the lowest centre of mass upwards, then
+        outwards from the z axis, then anticlockwise around it from the x axis."""
         if isinstance(obj, cq.Workplane):
             solids = obj.solids().vals()
             plane = obj.plane
@@ -151,17 +154,20 @@ class Assembly(cq.Assembly):
             return
 
         def sort_key(solid):
+            # rounded to 1e-3 so pieces that should tie, like toroidal sectors at the
+            # same height, are not ordered by noise in the centre of mass (around 1e-6)
             center = solid.Center()
             bounds = solid.BoundingBox()
+            # rounded before wrapping so a piece centred on the x axis is 0, never 359.999
+            angle = round(math.degrees(math.atan2(center.y, center.x)), 3) % 360
             return (
-                round(center.z, 9),
-                round(math.hypot(center.x, center.y), 9),
-                round(bounds.xmin, 9),
-                round(bounds.ymin, 9),
-                round(bounds.zmin, 9),
-                round(bounds.xmax, 9),
-                round(bounds.ymax, 9),
-                round(bounds.zmax, 9),
+                round(center.z, 3),
+                round(math.hypot(center.x, center.y), 3),
+                angle,
+                *(
+                    round(value, 3)
+                    for value in (bounds.xmin, bounds.ymin, bounds.zmin, bounds.xmax, bounds.ymax, bounds.zmax)
+                ),
             )
 
         solids = sorted(solids, key=sort_key)
