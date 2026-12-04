@@ -5,7 +5,6 @@ import math
 import warnings
 
 import cadquery as cq
-from paramak.utils import validate_unique_assembly_names
 
 
 class Assembly(cq.Assembly):
@@ -141,16 +140,12 @@ class Assembly(cq.Assembly):
             solids = obj.Solids()
             plane = None
         else:
-            validate_unique_assembly_names(
-                [*self.names(), name], "Assembly", "Please choose a unique name for every assembly part."
-            )
+            self._check_names_are_free([name])
             self.add(obj, name=name, color=color, loc=loc)
             return
 
         if len(solids) <= 1:
-            validate_unique_assembly_names(
-                [*self.names(), name], "Assembly", "Please choose a unique name for every assembly part."
-            )
+            self._check_names_are_free([name])
             self.add(obj, name=name, color=color, loc=loc)
             self._parts_by_origin[name] = [name]
             return
@@ -171,9 +166,7 @@ class Assembly(cq.Assembly):
 
         solids = sorted(solids, key=sort_key)
         split_names = [f"{name}_{idx}" for idx in range(1, len(solids) + 1)]
-        validate_unique_assembly_names(
-            [*self.names(), *split_names], "Assembly", "Please choose a unique name for every assembly part."
-        )
+        self._check_names_are_free(split_names, split_from=name)
 
         for idx, solid in enumerate(solids, start=1):
             split_name = f"{name}_{idx}"
@@ -185,3 +178,27 @@ class Assembly(cq.Assembly):
         """Records that the part named ``part`` came from ``origin``, for
         parts_from() and rename()."""
         self._parts_by_origin.setdefault(origin, []).append(part)
+
+    def _check_names_are_free(self, names, split_from=None):
+        """Raises a ValueError if any of ``names`` is already a part name,
+        saying which split made the clashing name when there is one."""
+        clashes = sorted(set(names) & set(self.names()))
+        if not clashes:
+            return
+        split_origins = [
+            origin for origin, parts in self._parts_by_origin.items() if origin not in parts and clashes[0] in parts
+        ]
+        if split_from is not None:
+            reason = (
+                f"Splitting {split_from!r} into {len(names)} solids makes the names {names[0]} to {names[-1]}, "
+                f"which clash with the existing part(s) {', '.join(clashes)}."
+            )
+        elif split_origins:
+            origin = split_origins[0]
+            reason = (
+                f"{clashes[0]!r} is already the name of a piece of {origin!r}, which was split into "
+                f"{', '.join(self._parts_by_origin[origin])}."
+            )
+        else:
+            reason = f"The following names are already in the assembly: {', '.join(clashes)}."
+        raise ValueError(f"Unique names are required for Assembly. {reason} Please rename one of them.")

@@ -439,16 +439,14 @@ def validate_vertical_build_names(vertical_build, reactor_name):
         )
 
 
-def validate_unique_assembly_names(
-    names, reactor_name, duplicate_guidance="Please rename the repeated layers in radial_build."
-):
+def validate_unique_assembly_names(names, reactor_name):
     duplicates = [name for name, count in Counter(names).items() if count > 1]
     if duplicates:
         duplicate_names = ", ".join(sorted(duplicates))
         raise ValueError(
             f"Unique names are required for {reactor_name}. "
             f"The following names are duplicated in the assembly: {duplicate_names}. "
-            f"{duplicate_guidance}"
+            "Please rename the repeated layers in radial_build."
         )
 
 
