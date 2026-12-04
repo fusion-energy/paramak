@@ -1,6 +1,8 @@
 """Checks the number of solids made by poloidal_build and toroidal_build, so
 segments are single solids with no fragments or slivers left over."""
 
+import re
+
 import cadquery as cq
 import pytest
 
@@ -157,10 +159,14 @@ def test_divertor_is_split_into_one_solid_per_overlapped_segment():
 
     volumes_before = {child.name: child.toCompound().Volume() for child in without_divertor.children}
     parts_after = {child.name: child.toCompound() for child in with_divertor.children}
+
+    def volume_after(name):
+        return sum(parts_after[n].Volume() for n in with_divertor.parts_from(name))
+
     cut_segments = [
         name
         for name, volume in volumes_before.items()
-        if "_module_" in name and parts_after[name].Volume() < volume * (1 - 1e-6)
+        if "_module_" in name and volume_after(name) < volume * (1 - 1e-6)
     ]
     divertor_solids = parts_after["extra_intersect_shapes_1"].Solids()
 
@@ -168,3 +174,34 @@ def test_divertor_is_split_into_one_solid_per_overlapped_segment():
     assert len(divertor_solids) == len(cut_segments)
     for solid in divertor_solids:
         assert solid.isValid()
+
+
+@pytest.mark.parametrize("reactor", ["tokamak", "spherical_tokamak"])
+def test_cut_layers_are_split_into_individually_named_parts(reactor):
+    function = getattr(paramak, f"{reactor}_from_plasma")
+    radial_build = TOKAMAK_RADIAL_BUILD if reactor == "tokamak" else SPHERICAL_RADIAL_BUILD
+    cutter = cq.Workplane("XY").box(2000, 2000, 2)
+
+    result = function(radial_build=radial_build, rotation_angle=90, extra_cut_shapes=[cutter])
+
+    layer_parts = [child for child in result.children if child.name.startswith("layer_")]
+    assert any(re.fullmatch(r"layer_\d+_\d+", child.name) for child in layer_parts)
+    for child in layer_parts:
+        assert len(child.toCompound().Solids()) == 1
+
+
+@pytest.mark.parametrize("reactor", ["tokamak", "spherical_tokamak"])
+def test_numbered_extra_shapes_are_grouped_by_their_name(reactor):
+    function = getattr(paramak, f"{reactor}_from_plasma")
+    radial_build = TOKAMAK_RADIAL_BUILD if reactor == "tokamak" else SPHERICAL_RADIAL_BUILD
+    coils = [
+        paramak.poloidal_field_coil(height=20, width=20, center_point=(1000, z), rotation_angle=90)
+        for z in (300, -300)
+    ]
+
+    result = function(radial_build=radial_build, rotation_angle=90, extra_cut_shapes=coils)
+
+    assert result.parts_from("poloidal_field_coil") == ["poloidal_field_coil_1", "poloidal_field_coil_2"]
+    renamed = result.rename("poloidal_field_coil", "pf_coil")
+    assert {"pf_coil_1", "pf_coil_2"} <= set(renamed.names())
+    assert renamed.parts_from("pf_coil") == ["pf_coil_1", "pf_coil_2"]

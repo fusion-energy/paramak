@@ -204,6 +204,16 @@ def test_vacuum_is_cut_by_extra_cut_shapes(reactor):
     assert removed == pytest.approx(volume(reference_vacuum.intersect(divertor.val())), rel=1e-4)
 
 
+@pytest.mark.parametrize("reactor", list(FIRST_WALL))
+def test_vacuum_keeps_one_assembly_name_when_cut_into_multiple_solids(reactor):
+    cutter = cq.Workplane("XY").box(3000, 3000, 2)
+
+    assembly = build(reactor, extra_cut_shapes=[cutter])
+
+    assert assembly.names().count("vacuum") == 1
+    assert len(parts(assembly)["vacuum"].Solids()) == 2
+
+
 def test_vacuum_name_must_be_unique():
     radial_build = [*TOKAMAK_FROM_PLASMA_RADIAL_BUILD[:-1], (L.SOLID, 10, "vacuum")]
     with pytest.raises(ValueError, match="vacuum"):

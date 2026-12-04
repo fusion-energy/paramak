@@ -137,6 +137,35 @@ POLOIDAL_RADIAL_BUILD = [
 ]
 
 
+# two thin rings at the midplane that cut through layer_3 (the first wall) on
+# both sides, splitting it into a top and bottom piece, but only notch the
+# layers next to it
+FIRST_WALL_SPLITTER = (
+    cq.Workplane("XY")
+    .circle(245)
+    .circle(215)
+    .extrude(1, both=True)
+    .union(cq.Workplane("XY").circle(685).circle(655).extrude(1, both=True))
+)
+
+
+@pytest.mark.parametrize("a_1_index", [1, 10])
+def test_split_name_clash_says_which_part_was_split(a_1_index):
+    "the cut splits the layer named a into a_1 and a_2, which clash with another layer named a_1"
+    radial_build = list(POLOIDAL_RADIAL_BUILD)
+    radial_build[9] = (*radial_build[9], "a")
+    # index 1 is a centre column layer added before the split, index 10 the blanket added after it
+    radial_build[a_1_index] = (*radial_build[a_1_index], "a_1")
+
+    with pytest.raises(ValueError) as error:
+        paramak.tokamak_from_plasma(
+            radial_build=radial_build, rotation_angle=90, extra_cut_shapes=[FIRST_WALL_SPLITTER]
+        )
+
+    message = str(error.value)
+    assert "'a'" in message and "split" in message.lower() and "a_1" in message
+
+
 def volumes(assembly):
     return {child.name: child.toCompound().Volume() for child in assembly.children}
 
@@ -457,11 +486,17 @@ def test_poloidal_build_with_divertor_conserves_volume():
     )
 
     assert "extra_intersect_shapes_1" in segmented.names()
-    assert len([name for name in segmented.names() if "_module_" in name]) == 3 * number_of_modules
 
     unsegmented_volumes = volumes(unsegmented)
     segmented_volumes = volumes(segmented)
     no_divertor_volumes = volumes(segmented_no_divertor)
+
+    def volume_after(name):
+        return sum(segmented_volumes[n] for n in segmented.parts_from(name))
+
+    module_names = [name for name in no_divertor_volumes if "_module_" in name]
+    assert len(module_names) == 3 * number_of_modules
+    assert all(volume_after(name) > 0 for name in module_names)
 
     # the divertor is the same shape whether or not the layers are segmented
     assert segmented_volumes["extra_intersect_shapes_1"] == pytest.approx(
@@ -472,12 +507,12 @@ def test_poloidal_build_with_divertor_conserves_volume():
     # the divertor volume is removed from the segments it overlaps and no others
     reduced = [
         name
-        for name in no_divertor_volumes
-        if "_module_" in name and segmented_volumes[name] < no_divertor_volumes[name] * (1 - 1e-6)
+        for name in module_names
+        if volume_after(name) < no_divertor_volumes[name] * (1 - 1e-6)
     ]
     assert 0 < len(reduced) < 3 * number_of_modules
     removed = sum(
-        no_divertor_volumes[name] - segmented_volumes[name] for name in no_divertor_volumes if name != "plasma"
+        no_divertor_volumes[name] - volume_after(name) for name in no_divertor_volumes if name != "plasma"
     )
     assert removed == pytest.approx(segmented_volumes["extra_intersect_shapes_1"], rel=1e-3)
 
