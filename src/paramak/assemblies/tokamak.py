@@ -403,6 +403,8 @@ def tokamak_from_plasma(
             are named "<original part name>_1", "<original part name>_2", and so on.
             The vacuum remains one assembly part even if a cut leaves it with multiple solids.
         extra_intersect_shapes: A list of extra shapes to intersect the reactor with. Defaults to [].
+            The intersect shapes are also cut out of the layers, so they can split a
+            layer or segment into numbered parts in the same way as extra_cut_shapes.
         colors (dict, optional): the colors to assign to the assembly parts. Defaults to {}.
             Each dictionary entry should be a key that matches the assembly part name
             (e.g. 'plasma', or 'layer_1') and a tuple of 3 or 4 floats between 0 and 1
@@ -512,6 +514,8 @@ def tokamak(
             are named "<original part name>_1", "<original part name>_2", and so on.
             The vacuum remains one assembly part even if a cut leaves it with multiple solids.
         extra_intersect_shapes: A list of extra shapes to intersect the reactor with. Defaults to [].
+            The intersect shapes are also cut out of the layers, so they can split a
+            layer or segment into numbered parts in the same way as extra_cut_shapes.
         colors (dict, optional): the colors to assign to the assembly parts. Defaults to {}.
             Each dictionary entry should be a key that matches the assembly part name
             (e.g. 'plasma', or 'layer_1') and a tuple of 3 or 4 floats between 0 and 1
