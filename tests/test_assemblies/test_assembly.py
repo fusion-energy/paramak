@@ -86,31 +86,42 @@ def test_split_solids():
     assert split.names() == ['multi_1', 'multi_2', 'single']
 
 
-def test_parts_from_uses_recorded_split_names():
+def centers_by_name(assembly):
+    return {name.split("/")[-1]: obj.Center() for obj, name, _loc, _color in assembly}
+
+
+def test_split_solids_numbers_the_solids_in_the_order_they_appear():
+    "split_solids() keeps the order of the solids, so existing names do not move to another solid"
     multi_solid = cq.Compound.makeCompound([
         cq.Workplane().transformed(offset=(5, 0, 0)).sphere(1).val(),
         cq.Workplane().transformed(offset=(0, 0, 5)).sphere(1).val(),
         cq.Workplane().transformed(offset=(2, 0, 0)).sphere(1).val(),
     ])
     assembly = Assembly()
-    assembly._add_split_solids(multi_solid, "layer")
+    assembly.add(multi_solid, name="layer")
+
+    centers = centers_by_name(assembly.split_solids())
+
+    assert list(centers) == ["layer_1", "layer_2", "layer_3"]
+    assert [center.x for center in centers.values()] == pytest.approx([5, 0, 2])
+    assert [center.z for center in centers.values()] == pytest.approx([0, 5, 0])
+
+
+def test_split_pieces_can_be_numbered_by_position():
+    multi_solid = cq.Compound.makeCompound([
+        cq.Workplane().transformed(offset=(5, 0, 0)).sphere(1).val(),
+        cq.Workplane().transformed(offset=(0, 0, 5)).sphere(1).val(),
+        cq.Workplane().transformed(offset=(2, 0, 0)).sphere(1).val(),
+    ])
+    assembly = Assembly()
+    assembly._add_split_solids(multi_solid, "layer", number_by_position=True)
     assembly.add(cq.Workplane().box(1, 1, 1), name="single")
 
-    assert assembly.parts_from("layer") == ["layer_1", "layer_2", "layer_3"]
-    solids = {name.split("/")[-1]: obj for obj, name, _loc, _color in assembly}
-    centers = [solids[name].Center() for name in assembly.parts_from("layer")]
-    assert [center.z for center in centers] == pytest.approx([0, 0, 5])
-    assert [center.x for center in centers] == pytest.approx([2, 5, 0])
-    assert assembly.parts_from("single") == ["single"]
-    assert assembly.parts_from("missing") == []
+    centers = centers_by_name(assembly)
 
-
-def test_parts_from_does_not_infer_a_split_from_a_user_name_suffix():
-    assembly = Assembly()
-    assembly.add(cq.Workplane().box(1, 1, 1), name="add_extra_cut_shape_1")
-
-    assert assembly.parts_from("add_extra_cut_shape") == []
-    assert assembly.parts_from("add_extra_cut_shape_1") == ["add_extra_cut_shape_1"]
+    assert list(centers) == ["layer_1", "layer_2", "layer_3", "single"]
+    assert [centers[f"layer_{i}"].z for i in (1, 2, 3)] == pytest.approx([0, 0, 5])
+    assert [centers[f"layer_{i}"].x for i in (1, 2, 3)] == pytest.approx([2, 5, 0])
 
 
 def test_split_name_collision_raises_paramak_error_before_adding_parts():
@@ -173,51 +184,13 @@ def test_rename_split_solid_group():
     assert renamed.names() == ["tf coil_1", "tf coil_2"]
 
 
-def test_rename_does_not_treat_a_user_name_suffix_as_a_group():
-    assembly = Assembly()
-    assembly.add(cq.Workplane().box(1, 1, 1), name="blanket_1")
-
-    with pytest.warns(UserWarning):
-        result = assembly.rename("blanket", "breeder")
-
-    assert result.names() == ["blanket_1"]
-
-
-def test_rename_recorded_split_group():
-    multi_solid = cq.Compound.makeCompound([
-        cq.Workplane().sphere(1).val(),
-        cq.Workplane().transformed(offset=(0, 0, 5)).sphere(1).val(),
-    ])
-    assembly = Assembly()
-    assembly._add_split_solids(multi_solid, "layer")
-    assembly.add(cq.Workplane().moveTo(10, 0).box(1, 1, 1), name="layer_3")
-
-    renamed = assembly.rename("layer", "first wall")
-
-    # layer_3 is a separate part, not a piece of the split layer
-    assert renamed.names() == ["first wall_1", "first wall_2", "layer_3"]
-    assert renamed.parts_from("first wall") == ["first wall_1", "first wall_2"]
-    assert renamed.parts_from("layer") == []
-
-
-def test_rename_onto_a_recorded_original_name_raises():
-    multi_solid = cq.Compound.makeCompound([
-        cq.Workplane().sphere(1).val(),
-        cq.Workplane().transformed(offset=(0, 0, 5)).sphere(1).val(),
-    ])
-    assembly = Assembly()
-    assembly._add_split_solids(multi_solid, "layer")
-    assembly.add(cq.Workplane().moveTo(10, 0).box(1, 1, 1), name="other")
-
-    with pytest.raises(ValueError, match="parts_from"):
-        assembly.rename("other", "layer")
-
-
-def test_split_pieces_are_numbered_around_the_axis_ignoring_noise():
-    # pieces at the same height and radius, with tiny height differences in the
-    # opposite order to their angle, like the noise in OCC's centre of mass
+# pieces at the same height and radius, with tiny height differences in the
+# opposite order to their angle, like the noise in OCC's centre of mass. The
+# second set of heights sits either side of 0.0005, where rounding to three
+# decimal places would put the pieces in different groups
+@pytest.mark.parametrize("heights", [[4e-6, 3e-6, 2e-6, -1e-6], [0.0005004, 0.0005002, 0.0004998, 0.0004996]])
+def test_split_pieces_are_numbered_around_the_axis_ignoring_noise(heights):
     angles = [0, 90, 180, 270]
-    heights = [4e-6, 3e-6, 2e-6, -1e-6]
     pieces = [
         cq.Workplane()
         .transformed(offset=(10 * math.cos(math.radians(angle)), 10 * math.sin(math.radians(angle)), z))
@@ -226,8 +199,8 @@ def test_split_pieces_are_numbered_around_the_axis_ignoring_noise():
         for angle, z in zip(angles, heights)
     ]
     assembly = Assembly()
-    assembly._add_split_solids(cq.Compound.makeCompound(pieces[::-1]), "layer")
+    assembly._add_split_solids(cq.Compound.makeCompound(pieces[::-1]), "layer", number_by_position=True)
 
-    solids = {name.split("/")[-1]: obj for obj, name, _loc, _color in assembly}
-    centers = [solids[name].Center() for name in assembly.parts_from("layer")]
-    assert [round(math.degrees(math.atan2(c.y, c.x))) % 360 for c in centers] == angles
+    centers = centers_by_name(assembly)
+    assert list(centers) == ["layer_1", "layer_2", "layer_3", "layer_4"]
+    assert [round(math.degrees(math.atan2(c.y, c.x))) % 360 for c in centers.values()] == angles
