@@ -152,12 +152,13 @@ def rotate_to_rotation_start_angle(solid: Workplane, wire: Workplane, rotation_s
 
 
 def rotate_about_z(shape: Workplane, angle: float) -> Workplane:
-    """Rotates a shape about the Z axis by angle degrees, keeping the name
-    and layer_name attributes that paramak sets on the parts of a reactor."""
+    """Rotates a shape about the Z axis by angle degrees, keeping the name,
+    layer_name and group_names attributes that paramak sets on the parts of a
+    reactor."""
     if angle == 0:
         return shape
     rotated = shape.rotate((0, 0, 0), (0, 0, 1), angle)
-    for attribute in ("name", "layer_name"):
+    for attribute in ("name", "layer_name", "group_names"):
         if hasattr(shape, attribute):
             setattr(rotated, attribute, getattr(shape, attribute))
     return rotated
@@ -447,6 +448,20 @@ def validate_unique_assembly_names(names, reactor_name):
             f"Unique names are required for {reactor_name}. "
             f"The following names are duplicated in the assembly: {duplicate_names}. "
             "Please rename the repeated layers in radial_build."
+        )
+
+
+def validate_extra_shape_group_names(extra_shape_names, other_names, reactor_name):
+    """The extra shapes are numbered by their position (name_1, name_2 ...) and
+    grouped by the name before the number, which Assembly.parts_from() and
+    rename() use, so that name cannot also be the name of another part."""
+    group_names = {name.rpartition("_")[0] for name in extra_shape_names}
+    clashes = sorted(group_names & {*extra_shape_names, *other_names})
+    if clashes:
+        raise ValueError(
+            f"Unique names are required for {reactor_name}. The extra shapes named {', '.join(clashes)} are numbered "
+            f"by their position (for example {clashes[0]}_1) and grouped by their name, so the same name cannot be "
+            "used for another part. Please rename the extra shapes or the layers in radial_build."
         )
 
 

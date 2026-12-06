@@ -21,6 +21,7 @@ from ..utils import (
     validate_plasma_radial_build,
     validate_rotation_angle,
     validate_rotation_start_angle,
+    validate_extra_shape_group_names,
     validate_unique_assembly_names,
     validate_vertical_build_names,
 )
@@ -162,15 +163,17 @@ def spherical_layer_profile(pair, minor_radius, major_radius, triangularity, elo
 
 
 def spherical_poloidal_segment_profiles(pair, segment_positions, geometry, center_column):
-    """Returns the (name, profile faces) of each poloidal segment of a
-    spherical tokamak layer, each cut out of the profile of the full layer so
-    its edges are the edges of the full layer."""
+    """Returns the (name, profile faces, group name) of each poloidal segment
+    of a spherical tokamak layer, each cut out of the profile of the full
+    layer so its edges are the edges of the full layer. The group name is the
+    name before the number of a segment with a repeated name (None for a name
+    used once)."""
     major_radius, minor_radius, triangularity, elongation, column_radius = geometry
     layer = spherical_layer_profile(pair, minor_radius, major_radius, triangularity, elongation, center_column)
 
     # a single segment covering the whole path is the full layer
     if len(segment_positions) == 1 and segment_positions[0][2] - segment_positions[0][1] >= 3.0 - 1e-9:
-        return [(f"{pair['name']}_{segment_positions[0][0]}", layer)]
+        return [(f"{pair['name']}_{segment_positions[0][0]}", layer, None)]
 
     offset = spherical_profile(*pair["offsets"])
     thickness = spherical_profile(*pair["thicknesses"])
@@ -185,7 +188,7 @@ def spherical_poloidal_segment_profiles(pair, segment_positions, geometry, cente
 
     layer_compound = cq.Compound.makeCompound(layer)
     profiles = []
-    for segment_name, start, stop in segment_positions:
+    for segment_name, start, stop, group in segment_positions:
         path_positions = np.linspace(start, stop, max(10, math.ceil(400 * (stop - start) / 2)))
         inner_r, inner_z = spherical_path_coordinates(path_positions, inner_offset, geometry)
         outer_r, outer_z = spherical_path_coordinates(path_positions[::-1], outer_offset, geometry)
@@ -208,7 +211,7 @@ def spherical_poloidal_segment_profiles(pair, segment_positions, geometry, cente
                 f"Poloidal segment {name} is empty, the gaps around it remove all of it. "
                 "Use smaller gaps or fewer segments."
             )
-        profiles.append((name, faces))
+        profiles.append((name, faces, None if group is None else f"{pair['name']}_{group}"))
     return profiles
 
 
@@ -223,9 +226,11 @@ def spherical_blanket_layer_profiles(
     layer_count=0,
     poloidal_segment_positions=None,
 ):
-    """Returns (name, profile faces, layer name) for each solid layer after
-    the plasma, or for each of its poloidal segments. The layer name is the
-    radial layer the profile came from."""
+    """Returns (name, profile faces, layer name, group name) for each solid
+    layer after the plasma, or for each of its poloidal segments. The layer
+    name is the radial layer the profile came from, and the group name is the
+    name before the number of a segment with a repeated name (None for the
+    other profiles)."""
     pairs = get_spherical_layer_pairs(radial_build, vertical_build, layer_count)
     if poloidal_segment_positions is None:
         poloidal_segment_positions = [None] * len(pairs)
@@ -244,9 +249,10 @@ def spherical_blanket_layer_profiles(
                     spherical_layer_profile(
                         pair, minor_radius, major_radius, triangularity, elongation, center_column
                     ),
+                    None,
                 )
             ]
-        profiles.extend((name, faces, pair["name"]) for name, faces in pair_profiles)
+        profiles.extend((name, faces, pair["name"], group_name) for name, faces, group_name in pair_profiles)
     return profiles
 
 
@@ -637,13 +643,13 @@ def spherical_tokamak(
     # centre column, the blanket layers from the plasma outwards, the plasma
     # and the vacuum
     profiles = (
-        [faces for _, faces in column_profiles] + [faces for _, faces, _ in layer_profiles] + [[plasma_profile], vacuum]
+        [faces for _, faces in column_profiles] + [faces for _, faces, _, _ in layer_profiles] + [[plasma_profile], vacuum]
     )
     solids = revolve_cross_section(dict(enumerate(profiles)), rotation_angle)
     inner_radial_build = [named_part(solids[index], name) for index, (name, _) in enumerate(column_profiles)]
     blanket_layers = [
-        named_part(solids[len(column_profiles) + index], name, layer_name)
-        for index, (name, _, layer_name) in enumerate(layer_profiles)
+        named_part(solids[len(column_profiles) + index], name, layer_name, group_name)
+        for index, (name, _, layer_name, group_name) in enumerate(layer_profiles)
     ]
     plasma = named_part(solids[len(profiles) - 2], "plasma")
     vacuum = named_part(solids[len(profiles) - 1], VACUUM_NAME)
@@ -673,12 +679,22 @@ def spherical_tokamak(
         [*cut_names, *intersect_names, *layer_names, "plasma", VACUUM_NAME], "spherical_tokamak()"
     )
 
+    # the layers that are segmented are not parts themselves, but their names are the names of groups
+    segmented_layer_names = [
+        getattr(entry, "layer_name", name) for entry, name in zip(blanket_layers, layer_names[-len(blanket_layers) :])
+    ]
+    validate_extra_shape_group_names(
+        [*cut_names, *intersect_names], [*layer_names, *segmented_layer_names, "plasma", VACUUM_NAME], "spherical_tokamak()"
+    )
+
     my_assembly = Assembly()
 
     for entry, name in zip(extra_cut_shapes, cut_names):
         if not isinstance(entry, cq.Workplane):
             raise TypeError(f"extra_cut_shapes should only contain cadquery Workplanes, not {type(entry)}")
         my_assembly.add(entry, name=name, color=cq.Color(*resolve_assembly_color(name, None, colors)))
+        # extra shapes are numbered by their position, so they are grouped by the name before the number
+        my_assembly._record_origin(name.rpartition("_")[0], name)
 
     # builds up the intersect shapes
     segmented = poloidal_build is not None or toroidal_build is not None
@@ -704,6 +720,7 @@ def spherical_tokamak(
                 reactor_entry_intersection, [*extra_cut_shapes, *extra_intersect_shapes[:index]]
             )
             my_assembly.add(reactor_entry_intersection, name=name, color=cq.Color(*resolve_assembly_color(name, None, colors)))
+            my_assembly._record_origin(name.rpartition("_")[0], name)
 
     # cut the core layers with any extra shapes (a no-op when there are none)
     cutters = extra_cut_shapes + extra_intersect_shapes
@@ -716,9 +733,17 @@ def spherical_tokamak(
         color = resolve_assembly_color(
             name, radial_layer_names.index(radial_layer_name), colors, layer_name=radial_layer_name
         )
+        # segments and sectors are grouped by the layer they came from, and by the name
+        # before the number when a repeated name was numbered
+        group_names = dict.fromkeys(
+            [*([radial_layer_name] if radial_layer_name != name else []), *getattr(entry, "group_names", ())]
+        )
         for cutter in cutters:
             entry = entry.cut(cutter)
-        my_assembly._add_split_solids(entry, name=name, color=cq.Color(*color), number_by_position=True)
+        added = my_assembly._add_split_solids(entry, name=name, color=cq.Color(*color), number_by_position=True)
+        for group_name in group_names:
+            for part in added:
+                my_assembly._record_origin(group_name, part)
 
     my_assembly.add(plasma, name="plasma", color=cq.Color(*resolve_assembly_color("plasma", None, colors)))
     # the extra cut shapes are added whole and can reach into the vacuum, the

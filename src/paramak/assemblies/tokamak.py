@@ -19,6 +19,7 @@ from ..utils import (
     validate_plasma_radial_build,
     validate_rotation_angle,
     validate_rotation_start_angle,
+    validate_extra_shape_group_names,
     validate_unique_assembly_names,
     validate_vertical_build_names,
 )
@@ -203,8 +204,9 @@ def layer_profile(pair, minor_radius, major_radius, triangularity, elongation):
 
 
 def poloidal_segment_profiles(pair, segment_angles, minor_radius, major_radius, triangularity, elongation):
-    """Returns the (name, profile faces) of each poloidal segment of a layer
-    pair.
+    """Returns the (name, profile faces, group name) of each poloidal segment
+    of a layer pair, where the group name is the name before the number of a
+    segment with a repeated name (None for a name used once).
 
     Each segment is cut out of the profile of the full layer, so its edges
     are the edges of the full layer and line up with the neighbouring layers.
@@ -213,7 +215,7 @@ def poloidal_segment_profiles(pair, segment_angles, minor_radius, major_radius, 
 
     # a single segment covering the whole loop is the full layer
     if len(segment_angles) == 1 and segment_angles[0][2] - segment_angles[0][1] >= 360.0 - 1e-9:
-        return [(f"{pair['name']}_{segment_angles[0][0]}", layer)]
+        return [(f"{pair['name']}_{segment_angles[0][0]}", layer, None)]
 
     offset = poloidal_profile(*pair["offsets"])
     thickness = poloidal_profile(*pair["thicknesses"])
@@ -222,7 +224,7 @@ def poloidal_segment_profiles(pair, segment_angles, minor_radius, major_radius, 
 
     layer_compound = cq.Compound.makeCompound(layer)
     profiles = []
-    for segment_name, start_angle, stop_angle in segment_angles:
+    for segment_name, start_angle, stop_angle, group in segment_angles:
         # the sides of the cutting region follow the normal to the plasma surface
         # at the start and stop angles, the same direction the layers are offset in
         thetas = np.linspace(start_angle, stop_angle, max(10, math.ceil(400 * (stop_angle - start_angle) / 360)))
@@ -249,7 +251,7 @@ def poloidal_segment_profiles(pair, segment_angles, minor_radius, major_radius, 
                 f"Poloidal segment {name} is empty, the gaps around it remove all of it. "
                 "Use smaller gaps or fewer segments."
             )
-        profiles.append((name, faces))
+        profiles.append((name, faces, None if group is None else f"{pair['name']}_{group}"))
     return profiles
 
 
@@ -263,9 +265,11 @@ def blanket_layer_profiles(
     layer_count=0,
     poloidal_segment_angles=None,
 ):
-    """Returns (name, profile faces, layer name) for each solid layer after
-    the plasma, or for each of its poloidal segments. The layer name is the
-    radial layer the profile came from."""
+    """Returns (name, profile faces, layer name, group name) for each solid
+    layer after the plasma, or for each of its poloidal segments. The layer
+    name is the radial layer the profile came from, and the group name is the
+    name before the number of a segment with a repeated name (None for the
+    other profiles)."""
     pairs = get_layer_pairs(radial_build, vertical_build, layer_count)
     if poloidal_segment_angles is None:
         poloidal_segment_angles = [None] * len(pairs)
@@ -279,8 +283,10 @@ def blanket_layer_profiles(
                 pair, segment_angles, minor_radius, major_radius, triangularity, elongation
             )
         else:
-            pair_profiles = [(pair["name"], layer_profile(pair, minor_radius, major_radius, triangularity, elongation))]
-        profiles.extend((name, faces, pair["name"]) for name, faces in pair_profiles)
+            pair_profiles = [
+                (pair["name"], layer_profile(pair, minor_radius, major_radius, triangularity, elongation), None)
+            ]
+        profiles.extend((name, faces, pair["name"], group_name) for name, faces, group_name in pair_profiles)
     return profiles
 
 
@@ -629,13 +635,13 @@ def tokamak(
     # centre column, the blanket layers from the plasma outwards, the plasma
     # and the vacuum
     profiles = (
-        [faces for _, faces in column_profiles] + [faces for _, faces, _ in layer_profiles] + [[plasma_profile], vacuum]
+        [faces for _, faces in column_profiles] + [faces for _, faces, _, _ in layer_profiles] + [[plasma_profile], vacuum]
     )
     solids = revolve_cross_section(dict(enumerate(profiles)), rotation_angle)
     inner_radial_build = [named_part(solids[index], name) for index, (name, _) in enumerate(column_profiles)]
     blanket_layers = [
-        named_part(solids[len(column_profiles) + index], name, layer_name)
-        for index, (name, _, layer_name) in enumerate(layer_profiles)
+        named_part(solids[len(column_profiles) + index], name, layer_name, group_name)
+        for index, (name, _, layer_name, group_name) in enumerate(layer_profiles)
     ]
     plasma = named_part(solids[len(profiles) - 2], "plasma")
     vacuum = named_part(solids[len(profiles) - 1], VACUUM_NAME)
@@ -663,12 +669,22 @@ def tokamak(
 
     validate_unique_assembly_names([*cut_names, *intersect_names, *layer_names, "plasma", VACUUM_NAME], "tokamak()")
 
+    # the layers that are segmented are not parts themselves, but their names are the names of groups
+    segmented_layer_names = [
+        getattr(entry, "layer_name", name) for entry, name in zip(blanket_layers, layer_names[-len(blanket_layers) :])
+    ]
+    validate_extra_shape_group_names(
+        [*cut_names, *intersect_names], [*layer_names, *segmented_layer_names, "plasma", VACUUM_NAME], "tokamak()"
+    )
+
     my_assembly = Assembly()
 
     for entry, name in zip(extra_cut_shapes, cut_names):
         if not isinstance(entry, cq.Workplane):
             raise TypeError(f"extra_cut_shapes should only contain cadquery Workplanes, not {type(entry)}")
         my_assembly.add(entry, name=name, color=cq.Color(*resolve_assembly_color(name, None, colors)))
+        # extra shapes are numbered by their position, so they are grouped by the name before the number
+        my_assembly._record_origin(name.rpartition("_")[0], name)
 
     # builds up the intersect shapes
     segmented = poloidal_build is not None or toroidal_build is not None
@@ -696,6 +712,7 @@ def tokamak(
                 reactor_entry_intersection, [*extra_cut_shapes, *extra_intersect_shapes[:index]]
             )
             my_assembly.add(reactor_entry_intersection, name=name, color=cq.Color(*resolve_assembly_color(name, None, colors)))
+            my_assembly._record_origin(name.rpartition("_")[0], name)
 
     # cut the core layers with any extra shapes (a no-op when there are none)
     cutters = extra_cut_shapes + extra_intersect_shapes
@@ -708,9 +725,17 @@ def tokamak(
         color = resolve_assembly_color(
             name, radial_layer_names.index(radial_layer_name), colors, layer_name=radial_layer_name
         )
+        # segments and sectors are grouped by the layer they came from, and by the name
+        # before the number when a repeated name was numbered
+        group_names = dict.fromkeys(
+            [*([radial_layer_name] if radial_layer_name != name else []), *getattr(entry, "group_names", ())]
+        )
         for cutter in cutters:
             entry = entry.cut(cutter)
-        my_assembly._add_split_solids(entry, name=name, color=cq.Color(*color), number_by_position=True)
+        added = my_assembly._add_split_solids(entry, name=name, color=cq.Color(*color), number_by_position=True)
+        for group_name in group_names:
+            for part in added:
+                my_assembly._record_origin(group_name, part)
 
     my_assembly.add(plasma, name="plasma", color=cq.Color(*resolve_assembly_color("plasma", None, colors)))
     # the extra cut shapes are added whole and can reach into the vacuum, the
