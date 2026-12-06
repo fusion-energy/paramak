@@ -152,12 +152,13 @@ def rotate_to_rotation_start_angle(solid: Workplane, wire: Workplane, rotation_s
 
 
 def rotate_about_z(shape: Workplane, angle: float) -> Workplane:
-    """Rotates a shape about the Z axis by angle degrees, keeping the name
-    and layer_name attributes that paramak sets on the parts of a reactor."""
+    """Rotates a shape about the Z axis by angle degrees, keeping the name,
+    layer_name and group_names attributes that paramak sets on the parts of a
+    reactor."""
     if angle == 0:
         return shape
     rotated = shape.rotate((0, 0, 0), (0, 0, 1), angle)
-    for attribute in ("name", "layer_name"):
+    for attribute in ("name", "layer_name", "group_names"):
         if hasattr(shape, attribute):
             setattr(rotated, attribute, getattr(shape, attribute))
     return rotated

@@ -61,8 +61,9 @@ def toroidal_arc_length(
 
 def get_toroidal_sectors(segments, reference_radius, rotation_angle, index):
     """Converts a toroidal_build entry into a list of
-    (name, (start_angle, start_offset), (stop_angle, stop_offset)) for each
-    solid segment.
+    (name, (start_angle, start_offset), (stop_angle, stop_offset), group) for
+    each solid segment, where group is the name before the number of a
+    repeated name (None for a name used once).
 
     The angles are in degrees, measured from the XZ plane towards the Y axis
     (the direction the reactor is revolved in). Each boundary of a segment is
@@ -104,7 +105,7 @@ def get_toroidal_sectors(segments, reference_radius, rotation_angle, index):
     for item_index, (layer_type, start, stop, name) in enumerate(items):
         if layer_type != LayerType.SOLID:
             continue
-        name = unique_names.pop(0)
+        name, group = unique_names.pop(0)
 
         previous_item = items[item_index - 1] if item_index > 0 else None
         if previous_item is None or previous_item[0] == LayerType.SOLID:
@@ -122,7 +123,7 @@ def get_toroidal_sectors(segments, reference_radius, rotation_angle, index):
         else:
             stop_boundary = (angle((next_item[1] + next_item[2]) / 2), (next_item[2] - next_item[1]) / 2)
 
-        sectors.append((name, start_boundary, stop_boundary))
+        sectors.append((name, start_boundary, stop_boundary, group))
     return sectors
 
 
@@ -167,7 +168,9 @@ def sector_region(start_boundary, stop_boundary, size):
 
 def apply_toroidal_sectors(solids, sectors, rotation_angle, size):
     """Splits each solid into its toroidal sectors, named
-    "<solid name>_<sector name>"."""
+    "<solid name>_<sector name>". The sectors keep the group_names of the
+    solid, and the sectors with a repeated name also get the group
+    "<solid name>_<repeated sector name>"."""
     full_rotation = (
         len(sectors) == 1
         and sectors[0][1] == (0.0, 0.0)
@@ -175,11 +178,12 @@ def apply_toroidal_sectors(solids, sectors, rotation_angle, size):
         and sectors[0][2][1] == 0.0
     )
     # the regions only depend on the sectors, so they are made once
-    regions = None if full_rotation else [sector_region(start, stop, size) for _, start, stop in sectors]
+    regions = None if full_rotation else [sector_region(start, stop, size) for _, start, stop, _ in sectors]
 
     result = []
     for solid in solids:
-        for sector_index, (name, _, _) in enumerate(sectors):
+        group_names = getattr(solid, "group_names", ())
+        for sector_index, (name, _, _, group) in enumerate(sectors):
             if full_rotation:
                 # a single sector covering the whole rotation is the full solid
                 piece = solid
@@ -187,6 +191,7 @@ def apply_toroidal_sectors(solids, sectors, rotation_angle, size):
                 piece = solid.intersect(regions[sector_index])
             piece_name = f"{solid.name}_{name}"
             check_not_empty(piece, f"Toroidal sector {piece_name}")
+            piece.group_names = group_names if group is None else (*group_names, f"{solid.name}_{group}")
             piece.name = piece_name
             result.append(piece)
     return result

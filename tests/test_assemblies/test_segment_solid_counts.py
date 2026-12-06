@@ -174,6 +174,11 @@ def test_divertor_is_split_into_one_solid_per_overlapped_segment():
     assert len(divertor_solids) == len(cut_segments)
     for solid in divertor_solids:
         assert solid.isValid()
+    # the modules share a name, so they are one group even where the divertor split one of them
+    for layer in ("layer_3", "layer_4", "layer_5"):
+        assert with_divertor.parts_from(f"{layer}_module") == [
+            name for name in parts_after if name.startswith(f"{layer}_module_")
+        ]
 
 
 @pytest.mark.parametrize("reactor", ["tokamak", "spherical_tokamak"])
@@ -220,3 +225,41 @@ def test_layer_cannot_share_the_name_of_numbered_extra_shapes(reactor):
 
     with pytest.raises(ValueError, match="'poloidal_field_coil' is already the original name"):
         function(radial_build=radial_build, rotation_angle=90, extra_cut_shapes=coils)
+
+
+@pytest.mark.parametrize("reactor", ["tokamak", "spherical_tokamak"])
+def test_repeated_segment_and_sector_names_are_grouped(reactor):
+    "segments and sectors with a repeated name are numbered, and grouped by the name before the number"
+    function = getattr(paramak, f"{reactor}_from_plasma")
+    radial_build = TOKAMAK_RADIAL_BUILD if reactor == "tokamak" else SPHERICAL_RADIAL_BUILD
+    helper = paramak.poloidal_arc_length if reactor == "tokamak" else paramak.spherical_poloidal_arc_length
+    # two modules and a port, which is not numbered as its name is used once
+    modules = segments(helper(radial_build), 3, gap=20, name="module")
+    modules[4] = (*modules[4][:2], "port")
+    tiles = segments(helper(radial_build), 2, gap=20, name="tile")
+    sectors = segments(paramak.toroidal_arc_length(radial_build, rotation_angle=90), 2, gap=30, name="sector")
+
+    result = function(
+        radial_build=radial_build,
+        rotation_angle=90,
+        poloidal_build=[None, modules, None, tiles],
+        toroidal_build=[None, None, sectors, sectors],
+    )
+
+    assert result.parts_from("layer_3_module") == ["layer_3_module_1", "layer_3_module_2"]
+    assert result.parts_from("layer_3_port") == ["layer_3_port"]
+    assert result.parts_from("layer_4_sector") == ["layer_4_sector_1", "layer_4_sector_2"]
+    # the sectors of a tile are a group, and they are all parts of the tiles
+    assert result.parts_from("layer_5_tile_1_sector") == ["layer_5_tile_1_sector_1", "layer_5_tile_1_sector_2"]
+    assert result.parts_from("layer_5_tile") == [
+        f"layer_5_tile_{tile}_sector_{sector}" for tile in (1, 2) for sector in (1, 2)
+    ]
+
+    renamed = result.rename("layer_3_module", "fw_module").rename("layer_5_tile", "rear tile")
+    names = renamed.names()
+    assert {"fw_module_1", "fw_module_2", "layer_3_port"} <= set(names)
+    assert not any(name.startswith(("layer_3_module", "layer_5_tile")) for name in names)
+    assert renamed.parts_from("rear tile_2_sector") == ["rear tile_2_sector_1", "rear tile_2_sector_2"]
+    assert renamed.parts_from("rear tile") == [
+        f"rear tile_{tile}_sector_{sector}" for tile in (1, 2) for sector in (1, 2)
+    ]

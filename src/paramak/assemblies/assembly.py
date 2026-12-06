@@ -175,6 +175,7 @@ class Assembly(cq.Assembly):
     def _add_split_solids(self, obj, name, color=None, loc=None, number_by_position=False):
         """Adds an object directly if it has at most one solid, or adds each
         solid with a numbered name if the object contains multiple solids.
+        Returns the names of the parts added.
 
         The solids are numbered in the order they appear in the object, or
         with number_by_position from the lowest centre of mass upwards, then
@@ -193,7 +194,7 @@ class Assembly(cq.Assembly):
         if len(solids) <= 1:
             self._check_names_are_free([name])
             self.add(obj, name=name, color=color, loc=loc)
-            return
+            return [name]
 
         if number_by_position:
             solids = _ordered_by_position(solids)
@@ -204,6 +205,7 @@ class Assembly(cq.Assembly):
             split_obj = cq.Workplane(plane).add(solid) if plane is not None else solid
             self.add(split_obj, name=split_name, color=color, loc=loc)
         self._parts_by_origin[name] = split_names
+        return split_names
 
     def _record_origin(self, origin, part):
         """Records that the part named ``part`` is one of the numbered parts
