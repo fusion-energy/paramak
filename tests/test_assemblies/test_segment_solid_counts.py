@@ -161,9 +161,7 @@ def test_divertor_is_split_into_one_solid_per_overlapped_segment():
     parts_after = {child.name: child.toCompound() for child in with_divertor.children}
 
     def volume_after(name):
-        "the volume of the part, or of its numbered pieces if the divertor split it"
-        pieces = [n for n in parts_after if n == name or re.fullmatch(rf"{re.escape(name)}_\d+", n)]
-        return sum(parts_after[n].Volume() for n in pieces)
+        return sum(parts_after[n].Volume() for n in with_divertor.parts_from(name))
 
     cut_segments = [
         name
@@ -190,3 +188,35 @@ def test_cut_layers_are_split_into_individually_named_parts(reactor):
     assert any(re.fullmatch(r"layer_\d+_\d+", child.name) for child in layer_parts)
     for child in layer_parts:
         assert len(child.toCompound().Solids()) == 1
+
+
+@pytest.mark.parametrize("reactor", ["tokamak", "spherical_tokamak"])
+def test_numbered_extra_shapes_are_grouped_by_their_name(reactor):
+    function = getattr(paramak, f"{reactor}_from_plasma")
+    radial_build = TOKAMAK_RADIAL_BUILD if reactor == "tokamak" else SPHERICAL_RADIAL_BUILD
+    coils = [
+        paramak.poloidal_field_coil(height=20, width=20, center_point=(1000, z), rotation_angle=90)
+        for z in (300, -300)
+    ]
+
+    result = function(radial_build=radial_build, rotation_angle=90, extra_cut_shapes=coils)
+
+    assert result.parts_from("poloidal_field_coil") == ["poloidal_field_coil_1", "poloidal_field_coil_2"]
+    renamed = result.rename("poloidal_field_coil", "pf_coil")
+    assert {"pf_coil_1", "pf_coil_2"} <= set(renamed.names())
+    assert renamed.parts_from("pf_coil") == ["pf_coil_1", "pf_coil_2"]
+
+
+@pytest.mark.parametrize("reactor", ["tokamak", "spherical_tokamak"])
+def test_layer_cannot_share_the_name_of_numbered_extra_shapes(reactor):
+    "the coils are numbered poloidal_field_coil_1 and _2, so a layer with their name would hide them from parts_from"
+    function = getattr(paramak, f"{reactor}_from_plasma")
+    radial_build = list(TOKAMAK_RADIAL_BUILD if reactor == "tokamak" else SPHERICAL_RADIAL_BUILD)
+    radial_build[-1] = (*radial_build[-1][:2], "poloidal_field_coil")
+    coils = [
+        paramak.poloidal_field_coil(height=20, width=20, center_point=(1000, z), rotation_angle=90)
+        for z in (300, -300)
+    ]
+
+    with pytest.raises(ValueError, match="'poloidal_field_coil' is already the original name"):
+        function(radial_build=radial_build, rotation_angle=90, extra_cut_shapes=coils)

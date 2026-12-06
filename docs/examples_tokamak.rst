@@ -172,7 +172,7 @@ Tokamak with poloidal field coils
 ---------------------------------
 
 - All reactors support adding a sequence of CadQuery shapes (e.g. workplanes) to the reactor using the extra_cut_shapes argument.
-- When a cut splits a layer or segment into several solids, the parts are renamed ``<name>_1``, ``<name>_2`` and so on (for example ``layer_3`` becomes ``layer_3_1`` and ``layer_3_2``). Material tags mapped by part name for cad-to-dagmc or openmc must be updated to match.
+- When a cut splits a layer or segment into several solids, the parts are renamed ``<name>_1``, ``<name>_2`` and so on (for example ``layer_3`` becomes ``layer_3_1`` and ``layer_3_2``). Material tags mapped by part name for cad-to-dagmc or openmc must be updated to match. ``assembly.parts_from("layer_3")`` returns all the parts that came from one original name.
 - This example adds PF coils to a tokamak_from_plasma reactor but any other reactor would also work.
 
 .. cadquery::

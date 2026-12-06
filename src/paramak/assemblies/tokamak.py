@@ -669,6 +669,8 @@ def tokamak(
         if not isinstance(entry, cq.Workplane):
             raise TypeError(f"extra_cut_shapes should only contain cadquery Workplanes, not {type(entry)}")
         my_assembly.add(entry, name=name, color=cq.Color(*resolve_assembly_color(name, None, colors)))
+        # extra shapes are numbered by their position, so they are grouped by the name before the number
+        my_assembly._record_origin(name.rpartition("_")[0], name)
 
     # builds up the intersect shapes
     segmented = poloidal_build is not None or toroidal_build is not None
@@ -696,6 +698,7 @@ def tokamak(
                 reactor_entry_intersection, [*extra_cut_shapes, *extra_intersect_shapes[:index]]
             )
             my_assembly.add(reactor_entry_intersection, name=name, color=cq.Color(*resolve_assembly_color(name, None, colors)))
+            my_assembly._record_origin(name.rpartition("_")[0], name)
 
     # cut the core layers with any extra shapes (a no-op when there are none)
     cutters = extra_cut_shapes + extra_intersect_shapes
