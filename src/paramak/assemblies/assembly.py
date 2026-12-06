@@ -2,6 +2,7 @@
 # and adds a few convenience methods names(), rename() and split_solids()
 
 import math
+import re
 import warnings
 
 import cadquery as cq
@@ -35,7 +36,9 @@ class Assembly(cq.Assembly):
         numbered parts that share ``old`` as a base name (``old_1``, ``old_2``
         ...), such as the pieces of a part split by a cut or by
         :meth:`split_solids`. In the group case each member is renamed to
-        ``new_1``, ``new_2`` ... preserving the original numbering.
+        ``new_1``, ``new_2`` ... preserving the original numbering. A member
+        that has itself been split (``old_2_1``, ``old_2_2``) is renamed with
+        the rest of the group.
 
         Args:
             old: the existing part name (or split-solid base name) to replace.
@@ -50,12 +53,14 @@ class Assembly(cq.Assembly):
         if old in leaf_names:
             remap = {old: new}
         else:
-            # fall back to a group of numbered parts sharing ``old`` as base name
+            # fall back to a group of numbered parts sharing ``old`` as base name,
+            # including the numbered pieces of a member that a cut has split
+            numbers = re.compile(rf'{re.escape(old)}((?:_\d+)+)')
             remap = {}
             for leaf in leaf_names:
-                base, separator, suffix = leaf.rpartition('_')
-                if separator and base == old and suffix.isdigit():
-                    remap[leaf] = f'{new}_{suffix}'
+                match = numbers.fullmatch(leaf)
+                if match:
+                    remap[leaf] = f'{new}{match.group(1)}'
 
         if not remap:
             warnings.warn(f'Part with name {old} not found')
@@ -150,35 +155,37 @@ class Assembly(cq.Assembly):
         raise ValueError(f"Unique names are required for Assembly. {reason} Please rename one of them.")
 
 
-def _ordered_by_position(solids, tolerance=1e-3):
+def _ordered_by_position(solids):
     """Returns the solids ordered from the lowest centre of mass upwards, then
     outwards from the z axis, then anticlockwise around it from the x axis.
 
-    Values within the tolerance of each other count as equal, so pieces that
+    Values within a tolerance of each other count as equal, so pieces that
     should tie, like toroidal sectors at the same height, are not ordered by
-    noise in the centre of mass (around 1e-6)."""
+    noise in the centre of mass. The noise grows with the size of the model,
+    so the tolerance is a fraction of the largest dimension of the solids."""
+    boxes = [solid.BoundingBox() for solid in solids]
+    size = max(
+        max(box.xmax for box in boxes) - min(box.xmin for box in boxes),
+        max(box.ymax for box in boxes) - min(box.ymin for box in boxes),
+        max(box.zmax for box in boxes) - min(box.zmin for box in boxes),
+    )
+    tolerance = 1e-5 * size
+    angle_tolerance = 1e-2  # degrees
 
-    def position(solid):
+    def position(solid, box):
         center = solid.Center()
-        bounds = solid.BoundingBox()
+        radius = math.hypot(center.x, center.y)
         angle = math.degrees(math.atan2(center.y, center.x)) % 360
-        if 360 - angle < tolerance:
-            # a piece centred on the x axis is at 0, never just below 360
+        if radius < tolerance or 360 - angle < angle_tolerance:
+            # a piece centred on the z axis has no angle, and a piece centred
+            # on the x axis is at 0, never just below 360
             angle = 0.0
-        return (
-            center.z,
-            math.hypot(center.x, center.y),
-            angle,
-            bounds.xmin,
-            bounds.ymin,
-            bounds.zmin,
-            bounds.xmax,
-            bounds.ymax,
-            bounds.zmax,
-        )
+        # the outer edges come first, so rings centred on the z axis are ordered outwards
+        return (center.z, radius, angle, box.xmax, box.ymax, box.zmax, box.xmin, box.ymin, box.zmin)
 
-    columns = zip(*(position(solid) for solid in solids))
-    keys = list(zip(*(_ranks_within_tolerance(column, tolerance) for column in columns)))
+    columns = list(zip(*(position(solid, box) for solid, box in zip(solids, boxes))))
+    tolerances = [tolerance, tolerance, angle_tolerance] + [tolerance] * 6
+    keys = list(zip(*(_ranks_within_tolerance(column, tol) for column, tol in zip(columns, tolerances))))
     return [solids[index] for index in sorted(range(len(solids)), key=keys.__getitem__)]
 
 
