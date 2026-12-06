@@ -21,6 +21,7 @@ from ..utils import (
     validate_plasma_radial_build,
     validate_rotation_angle,
     validate_rotation_start_angle,
+    validate_extra_shape_group_names,
     validate_unique_assembly_names,
     validate_vertical_build_names,
 )
@@ -678,6 +679,14 @@ def spherical_tokamak(
         [*cut_names, *intersect_names, *layer_names, "plasma", VACUUM_NAME], "spherical_tokamak()"
     )
 
+    # the layers that are segmented are not parts themselves, but their names are the names of groups
+    segmented_layer_names = [
+        getattr(entry, "layer_name", name) for entry, name in zip(blanket_layers, layer_names[-len(blanket_layers) :])
+    ]
+    validate_extra_shape_group_names(
+        [*cut_names, *intersect_names], [*layer_names, *segmented_layer_names, "plasma", VACUUM_NAME], "spherical_tokamak()"
+    )
+
     my_assembly = Assembly()
 
     for entry, name in zip(extra_cut_shapes, cut_names):
@@ -724,8 +733,11 @@ def spherical_tokamak(
         color = resolve_assembly_color(
             name, radial_layer_names.index(radial_layer_name), colors, layer_name=radial_layer_name
         )
-        # segments and sectors with a repeated name are numbered, so they are grouped by the name before the number
-        group_names = getattr(entry, "group_names", ())
+        # segments and sectors are grouped by the layer they came from, and by the name
+        # before the number when a repeated name was numbered
+        group_names = dict.fromkeys(
+            [*([radial_layer_name] if radial_layer_name != name else []), *getattr(entry, "group_names", ())]
+        )
         for cutter in cutters:
             entry = entry.cut(cutter)
         added = my_assembly._add_split_solids(entry, name=name, color=cq.Color(*color), number_by_position=True)

@@ -169,8 +169,8 @@ def sector_region(start_boundary, stop_boundary, size):
 def apply_toroidal_sectors(solids, sectors, rotation_angle, size):
     """Splits each solid into its toroidal sectors, named
     "<solid name>_<sector name>". The sectors keep the group_names of the
-    solid, and the sectors with a repeated name also get the group
-    "<solid name>_<repeated sector name>"."""
+    solid and are also grouped by the name of the solid, and the sectors with
+    a repeated name by "<solid name>_<repeated sector name>"."""
     full_rotation = (
         len(sectors) == 1
         and sectors[0][1] == (0.0, 0.0)
@@ -182,16 +182,18 @@ def apply_toroidal_sectors(solids, sectors, rotation_angle, size):
 
     result = []
     for solid in solids:
-        group_names = getattr(solid, "group_names", ())
+        # a single sector covering the rotation is the solid itself, which is renamed below
+        solid_name = solid.name
+        group_names = (*getattr(solid, "group_names", ()), solid_name)
         for sector_index, (name, _, _, group) in enumerate(sectors):
             if full_rotation:
                 # a single sector covering the whole rotation is the full solid
                 piece = solid
             else:
                 piece = solid.intersect(regions[sector_index])
-            piece_name = f"{solid.name}_{name}"
+            piece_name = f"{solid_name}_{name}"
             check_not_empty(piece, f"Toroidal sector {piece_name}")
-            piece.group_names = group_names if group is None else (*group_names, f"{solid.name}_{group}")
+            piece.group_names = group_names if group is None else (*group_names, f"{solid_name}_{group}")
             piece.name = piece_name
             result.append(piece)
     return result

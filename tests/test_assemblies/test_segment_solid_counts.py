@@ -223,8 +223,20 @@ def test_layer_cannot_share_the_name_of_numbered_extra_shapes(reactor):
         for z in (300, -300)
     ]
 
-    with pytest.raises(ValueError, match="'poloidal_field_coil' is already the original name"):
+    with pytest.raises(ValueError, match="extra shapes named poloidal_field_coil are numbered"):
         function(radial_build=radial_build, rotation_angle=90, extra_cut_shapes=coils)
+
+
+@pytest.mark.parametrize("reactor", ["tokamak", "spherical_tokamak"])
+@pytest.mark.parametrize("name", ["plasma", "vacuum"])
+def test_extra_shape_cannot_share_the_name_of_the_plasma_or_vacuum(reactor, name):
+    function = getattr(paramak, f"{reactor}_from_plasma")
+    radial_build = TOKAMAK_RADIAL_BUILD if reactor == "tokamak" else SPHERICAL_RADIAL_BUILD
+    cutter = cq.Workplane("XY").box(20, 20, 20)
+    cutter.name = name
+
+    with pytest.raises(ValueError, match=f"extra shapes named {name} are numbered"):
+        function(radial_build=radial_build, rotation_angle=90, extra_cut_shapes=[cutter])
 
 
 @pytest.mark.parametrize("reactor", ["tokamak", "spherical_tokamak"])
@@ -249,10 +261,19 @@ def test_repeated_segment_and_sector_names_are_grouped(reactor):
     assert result.parts_from("layer_3_module") == ["layer_3_module_1", "layer_3_module_2"]
     assert result.parts_from("layer_3_port") == ["layer_3_port"]
     assert result.parts_from("layer_4_sector") == ["layer_4_sector_1", "layer_4_sector_2"]
+    # every segment and sector is a part of the layer it was made from
+    assert result.parts_from("layer_3") == ["layer_3_module_1", "layer_3_module_2", "layer_3_port"]
+    assert result.parts_from("layer_4") == ["layer_4_sector_1", "layer_4_sector_2"]
+    assert result.parts_from("layer_5_tile_1") == ["layer_5_tile_1_sector_1", "layer_5_tile_1_sector_2"]
     # the sectors of a tile are a group, and they are all parts of the tiles
     assert result.parts_from("layer_5_tile_1_sector") == ["layer_5_tile_1_sector_1", "layer_5_tile_1_sector_2"]
     assert result.parts_from("layer_5_tile") == [
         f"layer_5_tile_{tile}_sector_{sector}" for tile in (1, 2) for sector in (1, 2)
+    ]
+
+    assert result.rename("layer_3", "first wall").parts_from("first wall_module") == [
+        "first wall_module_1",
+        "first wall_module_2",
     ]
 
     renamed = result.rename("layer_3_module", "fw_module").rename("layer_5_tile", "rear tile")

@@ -451,6 +451,20 @@ def validate_unique_assembly_names(names, reactor_name):
         )
 
 
+def validate_extra_shape_group_names(extra_shape_names, other_names, reactor_name):
+    """The extra shapes are numbered by their position (name_1, name_2 ...) and
+    grouped by the name before the number, which Assembly.parts_from() and
+    rename() use, so that name cannot also be the name of another part."""
+    group_names = {name.rpartition("_")[0] for name in extra_shape_names}
+    clashes = sorted(group_names & {*extra_shape_names, *other_names})
+    if clashes:
+        raise ValueError(
+            f"Unique names are required for {reactor_name}. The extra shapes named {', '.join(clashes)} are numbered "
+            f"by their position (for example {clashes[0]}_1) and grouped by their name, so the same name cannot be "
+            "used for another part. Please rename the extra shapes or the layers in radial_build."
+        )
+
+
 def get_assembly_names(extra_cut_shapes, extra_intersect_shapes, inner_radial_build, blanket_layers):
     cut_names = [
         f"{name}_{i + 1}" if (name := getattr(entry, "name", None)) else f"add_extra_cut_shape_{i + 1}"

@@ -122,7 +122,11 @@ class Assembly(cq.Assembly):
 
         These are the numbered parts (``name_1``, ``name_2`` ...) made when a
         cut or :meth:`split_solids` split the part into several solids, or the
-        numbered extra shapes that share ``name``. A part that was not split
+        numbered extra shapes that share ``name``. In a reactor the segments
+        and sectors of a layer are the parts from the layer name, and the
+        segments or sectors with a repeated name (``layer_3_module_1``,
+        ``layer_3_module_2`` ...) are the parts from the name before the
+        number (``layer_3_module``). A part that was not split
         gives its own name, and a name that is not in the assembly gives an
         empty list. Parts that have been removed or renamed on their own are
         not included.
@@ -165,10 +169,9 @@ class Assembly(cq.Assembly):
             new_assembly._add_split_solids(obj, leaf_name, color, loc)
 
         # a part of an existing group that has now been split is replaced by its pieces
+        pieces = dict(new_assembly._parts_by_origin)
         for origin, parts in self._groups().items():
-            new_assembly._parts_by_origin[origin] = [
-                new_part for part in parts for new_part in new_assembly.parts_from(part)
-            ]
+            new_assembly._parts_by_origin[origin] = [piece for part in parts for piece in pieces.get(part, [part])]
         self._copy_metadata(new_assembly)
         return new_assembly
 
