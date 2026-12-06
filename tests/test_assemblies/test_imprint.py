@@ -16,6 +16,7 @@ so its build has a 2 cm gap between the two, taken off the plasma.
 """
 
 import importlib
+import re
 from collections import defaultdict
 from pathlib import Path
 
@@ -292,6 +293,12 @@ def imprinted(request):
     reactor = build()
 
     names = [name.split("/")[-1] for _, name, _, _ in reactor]
+    # a cut that splits a part numbers its pieces <name>_1, <name>_2, ...
+    pieces = {
+        name: {n for n in names if n == name or re.fullmatch(rf"{re.escape(name)}_\d+", n)}
+        for pair in expected_pairs
+        for name in pair
+    }
     solid_count = sum(len(obj.moved(loc).Solids()) for obj, _, loc, _ in reactor)
 
     shape, origins = imprint(reactor)
@@ -302,24 +309,30 @@ def imprinted(request):
             parts_on_face[face].update(origin.split("/")[-1] for origin in solid_origins)
     shared = {tuple(sorted(parts)) for parts in parts_on_face.values() if len(parts) == 2}
 
-    return names, solid_count, shape, origins, shared, expected_pairs
+    return names, solid_count, shape, origins, shared, expected_pairs, pieces
 
 
 def test_imprinting_adds_no_solids(imprinted):
     "overlapping parts would gain a solid for the region they share"
-    _names, solid_count, shape, origins, _shared, _expected = imprinted
+    _names, solid_count, shape, origins, _shared, _expected, _pieces = imprinted
     assert len(shape.Solids()) == solid_count
     overlaps = [solid_origins for solid_origins in origins.values() if len(solid_origins) > 1]
     assert overlaps == []
 
 
 def test_neighbouring_parts_share_faces(imprinted):
-    names, _solid_count, _shape, _origins, shared, expected_pairs = imprinted
-    # the expected pairs name real parts, so a renamed part fails here rather
-    # than passing without checking anything
-    assert {name for pair in expected_pairs for name in pair} <= set(names)
-    missing = {tuple(sorted(pair)) for pair in expected_pairs} - shared
-    assert missing == set(), f"parts that should touch but share no face: {sorted(missing)}"
+    _names, _solid_count, _shape, _origins, shared, expected_pairs, pieces = imprinted
+
+    missing = []
+    for first, second in expected_pairs:
+        if not pieces[first] or not pieces[second]:
+            missing.append((first, second, "expected part name not found"))
+        # a cut can split either neighbour, and its pieces can each touch a
+        # different part, so any two pieces sharing a face keep the adjacency
+        elif not any(tuple(sorted((a, b))) in shared for a in pieces[first] for b in pieces[second]):
+            missing.append((first, second, "no pieces share a face"))
+
+    assert missing == [], f"parts that should touch but do not: {missing}"
 
 
 def test_tokamak_from_plasma_blanket_clears_centre_column():

@@ -390,10 +390,18 @@ def spherical_tokamak_from_plasma(
             extra_intersect_shapes are used where they are and are not rotated.
             Must be between -360 and 360. Defaults to 0.
         extra_cut_shapes: A list of extra shapes to cut the reactor with. Defaults to [].
+            When cutting splits a layer or segment into multiple solids, the parts
+            are named "<original part name>_1", "<original part name>_2", and so on,
+            numbered by height, then distance from the z axis, then angle around it.
+            The vacuum remains one assembly part even if a cut leaves it with multiple solids.
+        extra_intersect_shapes: A list of extra shapes to intersect the reactor with. Defaults to [].
+            The intersect shapes are also cut out of the layers, so they can split a
+            layer or segment into numbered parts in the same way as extra_cut_shapes.
         colors: the colors to assign to the assembly parts. Defaults to {}.
             Each dictionary entry should be a key that matches the assembly part name
             (e.g. 'plasma', or 'layer_1') and a tuple of 3 or 4 floats between 0 and 1
-            representing the RGB or RGBA values.
+            representing the RGB or RGBA values. For split parts, use the original
+            name (for example, ``layer_3`` colors all ``layer_3_N`` parts).
         poloidal_build: optional poloidal segmentation of the layers after
             the plasma. A list with one entry per radial_build entry after the
             plasma, ordered from the plasma outwards. Entries are None for
@@ -492,11 +500,18 @@ def spherical_tokamak(
             extra_intersect_shapes are used where they are and are not rotated.
             Must be between -360 and 360. Defaults to 0.
         extra_cut_shapes: A list of extra shapes to cut the reactor with. Defaults to [].
+            When cutting splits a layer or segment into multiple solids, the parts
+            are named "<original part name>_1", "<original part name>_2", and so on,
+            numbered by height, then distance from the z axis, then angle around it.
+            The vacuum remains one assembly part even if a cut leaves it with multiple solids.
         extra_intersect_shapes: A list of extra shapes to intersect the reactor with. Defaults to [].
+            The intersect shapes are also cut out of the layers, so they can split a
+            layer or segment into numbered parts in the same way as extra_cut_shapes.
         colors: the colors to assign to the assembly parts. Defaults to {}.
             Each dictionary entry should be a key that matches the assembly part name
             (e.g. 'plasma', or 'layer_1') and a tuple of 3 or 4 floats between 0 and 1
-            representing the RGB or RGBA values.
+            representing the RGB or RGBA values. For split parts, use the original
+            name (for example, ``layer_3`` colors all ``layer_3_N`` parts).
         poloidal_build: optional poloidal segmentation of the layers after
             the plasma. A list with one entry per radial_build entry after the
             plasma, ordered from the plasma outwards. Entries are None for
@@ -701,14 +716,14 @@ def spherical_tokamak(
         color = resolve_assembly_color(
             name, radial_layer_names.index(radial_layer_name), colors, layer_name=radial_layer_name
         )
-        # TODO track the names of shapes, even when extra shapes are made due to splitting
         for cutter in cutters:
             entry = entry.cut(cutter)
-        my_assembly.add(entry, name=name, color=cq.Color(*color))
+        my_assembly._add_split_solids(entry, name=name, color=cq.Color(*color), number_by_position=True)
 
     my_assembly.add(plasma, name="plasma", color=cq.Color(*resolve_assembly_color("plasma", None, colors)))
     # the extra cut shapes are added whole and can reach into the vacuum, the
-    # extra intersect shapes only take parts of the layers
+    # extra intersect shapes only take parts of the layers. Keep the vacuum as
+    # one semantic part even if a cutter gives it several solids.
     vacuum = named_part(cut_vacuum(vacuum.vals(), extra_cut_shapes, plasma), VACUUM_NAME)
     my_assembly.add(vacuum, name=VACUUM_NAME, color=cq.Color(*resolve_assembly_color(VACUUM_NAME, None, colors)))
 

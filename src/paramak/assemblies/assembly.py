@@ -1,6 +1,8 @@
 # Creates an assembly class that inherits from cadquery's assembly class
 # and adds a few convenience methods names(), rename() and split_solids()
 
+import math
+import re
 import warnings
 
 import cadquery as cq
@@ -31,9 +33,12 @@ class Assembly(cq.Assembly):
         """Returns a new Assembly with the part(s) named ``old`` renamed to ``new``.
 
         Matches either a single part whose name equals ``old``, or a group of
-        solids produced by :meth:`split_solids` that share ``old`` as a base
-        name (``old_1``, ``old_2`` ...). In the group case each member is
-        renamed to ``new_1``, ``new_2`` ... preserving the original numbering.
+        numbered parts that share ``old`` as a base name (``old_1``, ``old_2``
+        ...), such as the pieces of a part split by a cut or by
+        :meth:`split_solids`. In the group case each member is renamed to
+        ``new_1``, ``new_2`` ... preserving the original numbering. A member
+        that has itself been split (``old_2_1``, ``old_2_2``) is renamed with
+        the rest of the group.
 
         Args:
             old: the existing part name (or split-solid base name) to replace.
@@ -48,12 +53,14 @@ class Assembly(cq.Assembly):
         if old in leaf_names:
             remap = {old: new}
         else:
-            # fall back to a split_solids() group sharing ``old`` as base name
+            # fall back to a group of numbered parts sharing ``old`` as base name,
+            # including the numbered pieces of a member that a cut has split
+            numbers = re.compile(rf'{re.escape(old)}((?:_\d+)+)')
             remap = {}
             for leaf in leaf_names:
-                base, separator, suffix = leaf.rpartition('_')
-                if separator and base == old and suffix.isdigit():
-                    remap[leaf] = f'{new}_{suffix}'
+                match = numbers.fullmatch(leaf)
+                if match:
+                    remap[leaf] = f'{new}{match.group(1)}'
 
         if not remap:
             warnings.warn(f'Part with name {old} not found')
@@ -83,7 +90,8 @@ class Assembly(cq.Assembly):
 
         Naming convention:
           - Single-solid parts: name unchanged
-          - Multi-solid parts:  <original_name>_1, <original_name>_2, ... <original_name>_N
+          - Multi-solid parts: <original_name>_1, <original_name>_2, ... <original_name>_N,
+            in the order the solids appear in the part
 
         Example:
           'add_extra_cut_shape_1' with 16 solids becomes:
@@ -94,24 +102,98 @@ class Assembly(cq.Assembly):
         for part in self:
             obj, full_path, loc, color = part
             leaf_name = full_path.split('/')[-1]
-
-            if isinstance(obj, cq.Workplane):
-                solids = obj.solids().vals()
-                plane = obj.plane
-            elif isinstance(obj, cq.Shape):
-                solids = obj.Solids()
-                plane = None
-            else:
-                new_assembly.add(obj, name=leaf_name, color=color, loc=loc)
-                continue
-
-            if len(solids) <= 1:
-                new_assembly.add(obj, name=leaf_name, color=color, loc=loc)
-            else:
-                for idx, solid in enumerate(solids, start=1):
-                    split_name = f"{leaf_name}_{idx}"
-                    new_obj = cq.Workplane(plane).add(solid) if plane is not None else solid
-                    new_assembly.add(new_obj, name=split_name, color=color, loc=loc)
+            new_assembly._add_split_solids(obj, leaf_name, color, loc)
 
         self._copy_metadata(new_assembly)
         return new_assembly
+
+    def _add_split_solids(self, obj, name, color=None, loc=None, number_by_position=False):
+        """Adds an object directly if it has at most one solid, or adds each
+        solid with a numbered name if the object contains multiple solids.
+
+        The solids are numbered in the order they appear in the object, or
+        with number_by_position from the lowest centre of mass upwards, then
+        outwards from the z axis, then anticlockwise around it from the x
+        axis. A cut gives its pieces in no particular order, so the reactors
+        number them by position to keep the names the same from run to run."""
+        if isinstance(obj, cq.Workplane):
+            solids = obj.solids().vals()
+            plane = obj.plane
+        elif isinstance(obj, cq.Shape):
+            solids = obj.Solids()
+            plane = None
+        else:
+            solids = []
+
+        if len(solids) <= 1:
+            self._check_names_are_free([name])
+            self.add(obj, name=name, color=color, loc=loc)
+            return
+
+        if number_by_position:
+            solids = _ordered_by_position(solids)
+        split_names = [f"{name}_{idx}" for idx in range(1, len(solids) + 1)]
+        self._check_names_are_free(split_names, split_from=name)
+
+        for split_name, solid in zip(split_names, solids):
+            split_obj = cq.Workplane(plane).add(solid) if plane is not None else solid
+            self.add(split_obj, name=split_name, color=color, loc=loc)
+
+    def _check_names_are_free(self, names, split_from=None):
+        """Raises a ValueError if any of ``names`` is already a part name,
+        saying which split made the clashing name when there is one."""
+        clashes = sorted(set(names) & self.objects.keys())
+        if not clashes:
+            return
+        if split_from is not None:
+            reason = (
+                f"Splitting {split_from!r} into {len(names)} solids makes the names {names[0]} to {names[-1]}, "
+                f"which clash with the existing part(s) {', '.join(clashes)}."
+            )
+        else:
+            reason = f"The following names are already in the assembly: {', '.join(clashes)}."
+        raise ValueError(f"Unique names are required for Assembly. {reason} Please rename one of them.")
+
+
+def _ordered_by_position(solids):
+    """Returns the solids ordered from the lowest centre of mass upwards, then
+    outwards from the z axis, then anticlockwise around it from the x axis.
+
+    Values within a tolerance of each other count as equal, so pieces that
+    should tie, like toroidal sectors at the same height, are not ordered by
+    noise in the centre of mass. The noise grows with the size of the model,
+    so the tolerance is a fraction of the largest dimension of the solids."""
+    boxes = [solid.BoundingBox() for solid in solids]
+    size = max(
+        max(box.xmax for box in boxes) - min(box.xmin for box in boxes),
+        max(box.ymax for box in boxes) - min(box.ymin for box in boxes),
+        max(box.zmax for box in boxes) - min(box.zmin for box in boxes),
+    )
+    tolerance = 1e-5 * size
+    angle_tolerance = 1e-2  # degrees
+
+    def position(solid, box):
+        center = solid.Center()
+        radius = math.hypot(center.x, center.y)
+        angle = math.degrees(math.atan2(center.y, center.x)) % 360
+        if radius < tolerance or 360 - angle < angle_tolerance:
+            # a piece centred on the z axis has no angle, and a piece centred
+            # on the x axis is at 0, never just below 360
+            angle = 0.0
+        # the outer edges come first, so rings centred on the z axis are ordered outwards
+        return (center.z, radius, angle, box.xmax, box.ymax, box.zmax, box.xmin, box.ymin, box.zmin)
+
+    columns = list(zip(*(position(solid, box) for solid, box in zip(solids, boxes))))
+    tolerances = [tolerance, tolerance, angle_tolerance] + [tolerance] * 6
+    keys = list(zip(*(_ranks_within_tolerance(column, tol) for column, tol in zip(columns, tolerances))))
+    return [solids[index] for index in sorted(range(len(solids)), key=keys.__getitem__)]
+
+
+def _ranks_within_tolerance(values, tolerance):
+    """The rank of each value once sorted, where a value within the tolerance
+    of the one before it shares its rank."""
+    order = sorted(range(len(values)), key=values.__getitem__)
+    ranks = [0] * len(values)
+    for previous, current in zip(order, order[1:]):
+        ranks[current] = ranks[previous] + (values[current] - values[previous] > tolerance)
+    return ranks
