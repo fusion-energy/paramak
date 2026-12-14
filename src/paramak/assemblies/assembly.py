@@ -56,8 +56,9 @@ class Assembly(cq.Assembly):
 
         Raises:
             ValueError: if a resulting name would collide with another part,
-                because cadquery assembly names must be unique, or if a name
-                would be both a part and the original name of a group of parts.
+                because cadquery assembly names must be unique, or if the rename
+                would make a name both a part and the original name of a group
+                of parts.
         """
         leaf_names = self.names()
         groups = self._groups()
@@ -83,11 +84,13 @@ class Assembly(cq.Assembly):
                 )
 
         new_groups = {}
+        renamed_origins = set()
         for origin, parts in groups.items():
             if group_rename and f'{origin}_'.startswith(f'{old}_') and all(part in remap for part in parts):
                 # the group being renamed, or the pieces of one of its members
                 origin = f'{new}{origin[len(old):]}'
                 parts = [remap[part] for part in parts]
+                renamed_origins.add(origin)
             else:
                 # a part renamed on its own leaves its group
                 parts = [part for part in parts if part not in remap]
@@ -99,13 +102,17 @@ class Assembly(cq.Assembly):
                     f'{new_groups[origin]}, so parts_from({origin!r}) would be ambiguous.'
                 )
             new_groups[origin] = parts
+        # only the names this rename makes are checked, so a name that is
+        # already both a part and an original name does not block renaming
+        # unrelated parts
         new_names = {remap.get(leaf, leaf) for leaf in leaf_names}
-        for origin, parts in new_groups.items():
-            if origin in new_names:
-                raise ValueError(
-                    f'Cannot rename {old!r} to {new!r}, {origin!r} would be both a part and the original '
-                    f'name of {parts}, so parts_from({origin!r}) would be ambiguous.'
-                )
+        clashes = sorted((renamed_origins | set(targets)) & new_names & new_groups.keys())
+        if clashes:
+            origin = clashes[0]
+            raise ValueError(
+                f'Cannot rename {old!r} to {new!r}, {origin!r} would be both a part and the original '
+                f'name of {new_groups[origin]}, so parts_from({origin!r}) would be ambiguous.'
+            )
 
         new_assembly = Assembly()
         for obj, full_path, loc, color in self:

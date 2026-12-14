@@ -327,6 +327,34 @@ def test_rename_a_group_onto_another_group_or_a_part_raises():
         assembly.rename("layer", "plasma")
 
 
+def test_a_name_that_is_already_ambiguous_does_not_block_other_renames():
+    "cadquery's add() only checks part names, so a part can take the original name of a group"
+    assembly = Assembly()
+    assembly._add_split_solids(two_spheres(), "coil")
+    assembly.add(cq.Workplane().moveTo(10, 0).box(1, 1, 1), name="plasma")
+    assembly.add(cq.Workplane().moveTo(20, 0).box(1, 1, 1), name="coil")
+
+    renamed = assembly.rename("plasma", "p")
+    assert renamed.names() == ["coil_1", "coil_2", "p", "coil"]
+    assert renamed.parts_from("coil") == ["coil_1", "coil_2"]
+
+    # renaming the part that clashes clears it
+    renamed = assembly.rename("coil", "extra coil")
+    assert renamed.names() == ["coil_1", "coil_2", "plasma", "extra coil"]
+    assert renamed.parts_from("coil") == ["coil_1", "coil_2"]
+
+
+def test_a_nested_group_named_like_an_outer_part_does_not_block_other_renames():
+    reactor = Assembly()
+    reactor._add_split_solids(two_spheres(), "coil")
+    reactor.add(cq.Workplane().moveTo(10, 0).box(1, 1, 1), name="plasma")
+    outer = Assembly()
+    outer.add(reactor, name="reactor")
+    outer.add(cq.Workplane().moveTo(20, 0).box(1, 1, 1), name="coil")
+
+    assert outer.rename("plasma", "p").names() == ["coil_1", "coil_2", "p", "coil"]
+
+
 def test_rename_the_only_numbered_part_to_its_original_name():
     "a single divertor is numbered divertor_1, and can be renamed to divertor"
     assembly = Assembly()
