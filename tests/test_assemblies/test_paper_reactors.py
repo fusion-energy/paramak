@@ -592,3 +592,16 @@ def test_arc_outer_blanket_wall_interfaces_imprint(arc_reference_reactors):
 def test_arc_case_too_thick_to_clear_the_tf_coils(thickness):
     with pytest.raises(ValueError, match="pf_coil_case_thickness"):
         paramak.arc_from_2026_paper(pf_coil_case_thickness=thickness)
+
+
+def test_numbered_coils_are_grouped_by_their_name():
+    reactor = paramak.arc_from_2026_paper(rotation_angle=10)
+    coils = [name for name in reactor.names() if name.startswith("pf_coil_") and "case" not in name]
+
+    assert len(coils) > 1
+    assert reactor.parts_from("pf_coil") == coils
+    renamed = reactor.rename("pf_coil", "poloidal coil")
+    assert renamed.parts_from("poloidal coil") == [name.replace("pf_coil", "poloidal coil") for name in coils]
+    # the cases are a group of their own
+    assert reactor.parts_from("pf_coil_case") == [name.replace("pf_coil", "pf_coil_case") for name in coils]
+    assert set(renamed.parts_from("pf_coil_case")) <= set(renamed.names())

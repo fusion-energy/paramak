@@ -207,6 +207,10 @@ def _build_assembly(
             default_color = PF_COIL_CASE_COLOR
         color = (colors or {}).get(name, default_color) or resolve_assembly_color(name)
         assembly.add(solids[name], name=name, color=cq.Color(*color))
+        # the numbered coils (pf_coil_1, pf_coil_2 ...) are grouped by the name before the number
+        base_name, _, number = name.rpartition("_")
+        if number.isdigit():
+            assembly._record_origin(base_name, name)
     vacuum_color = resolve_assembly_color(VACUUM_NAME, None, colors)
     assembly.add(solids[VACUUM_NAME], name=VACUUM_NAME, color=cq.Color(*vacuum_color))
     for key, value in plasma_parameters.items():

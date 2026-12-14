@@ -95,10 +95,11 @@ def validate_segment_build(build, pairs, build_name="poloidal_build"):
 
 
 def get_poloidal_segment_angles(segments, arc_positions, arc_lengths, index, arc_length_function):
-    """Converts a list of segments into a list of (name, start, stop) for the
-    solid segments, where start and stop are positions along the segmented
-    path (poloidal angles for a tokamak) found by interpolating the
-    cumulative arc_lengths at arc_positions.
+    """Converts a list of segments into a list of (name, start, stop, group)
+    for the solid segments, where start and stop are positions along the
+    segmented path (poloidal angles for a tokamak) found by interpolating the
+    cumulative arc_lengths at arc_positions, and group is the name before the
+    number of a repeated name (None for a name used once).
 
     The arc lengths must sum to the total arc length of the path (within
     POLOIDAL_ARC_LENGTH_RTOL), small differences are scaled out so the last
@@ -129,28 +130,32 @@ def get_poloidal_segment_angles(segments, arc_positions, arc_lengths, index, arc
         position += segment[1] * scale
         if name is None:
             continue
-        name = unique_names.pop(0)
+        name, group = unique_names.pop(0)
         start = float(np.interp(start_position, arc_lengths, arc_positions))
         stop = float(np.interp(position, arc_lengths, arc_positions))
-        segment_angles.append((name, start, stop))
+        segment_angles.append((name, start, stop, group))
     return segment_angles
 
 
 def make_unique_names(names, description):
     """Adds a "_1", "_2" suffix to names that are repeated, ignoring None
-    entries (gaps), and returns the names of the solid segments in order.
-    Raises an error if a suffixed name clashes with a name given directly."""
+    entries (gaps), and returns a (name, group) for each solid segment in
+    order, where group is the repeated name the suffix was added to or None
+    for a name used once. Raises an error if a suffixed name clashes with a
+    name given directly."""
     counts = Counter(name for name in names if name is not None)
     seen = Counter()
     unique_names = []
     for name in names:
         if name is None:
             continue
+        group = None
         if counts[name] > 1:
             seen[name] += 1
+            group = name
             name = f"{name}_{seen[name]}"
-        unique_names.append(name)
-    duplicates = sorted(name for name, count in Counter(unique_names).items() if count > 1)
+        unique_names.append((name, group))
+    duplicates = sorted(name for name, count in Counter(name for name, _ in unique_names).items() if count > 1)
     if duplicates:
         raise ValueError(
             f"The segment names in {description} give the same name more than once ({', '.join(duplicates)}) "

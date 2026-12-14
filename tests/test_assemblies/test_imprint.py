@@ -16,7 +16,6 @@ so its build has a 2 cm gap between the two, taken off the plasma.
 """
 
 import importlib
-import re
 from collections import defaultdict
 from pathlib import Path
 
@@ -294,11 +293,7 @@ def imprinted(request):
 
     names = [name.split("/")[-1] for _, name, _, _ in reactor]
     # a cut that splits a part numbers its pieces <name>_1, <name>_2, ...
-    pieces = {
-        name: {n for n in names if n == name or re.fullmatch(rf"{re.escape(name)}_\d+", n)}
-        for pair in expected_pairs
-        for name in pair
-    }
+    pieces = {name: set(reactor.parts_from(name)) for pair in expected_pairs for name in pair}
     solid_count = sum(len(obj.moved(loc).Solids()) for obj, _, loc, _ in reactor)
 
     shape, origins = imprint(reactor)
