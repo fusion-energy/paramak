@@ -38,8 +38,8 @@ my_reactor = paramak.tokamak(
     rotation_angle=180,
 )
 
-# EU-DEMO-like island divertor: flush shoulders against the blanket, sharp polygonal
-# corners (corner_radius=0), central dome, and deep pumping pockets.
+# EU-DEMO-like island divertor: flush shoulders against the blanket, rounded
+# corners (corner_radius=2.0), central dome, and asymmetric pumping pockets.
 my_reactor = my_reactor.add_divertor(
     poloidal_start=250,
     poloidal_extent=40,

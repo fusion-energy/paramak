@@ -655,3 +655,36 @@ def test_island_asymmetric_throat_widths():
     assert _total_non_plasma_volume(res) == pytest.approx(_total_non_plasma_volume(base), rel=1e-4)
     for obj, *_ in res:
         assert obj.isValid()
+
+
+def test_island_zero_wraparound_and_exceeding_blanket():
+    base = _named_blanket_tokamak(rotation_angle=90)
+
+    wrapped = base.add_divertor(
+        poloidal_start=15,
+        poloidal_extent=30,
+        rotate_clockwise=True,
+        layer_thickness=[2, 5, 15],
+        layer_names=["div_armor", "div_heatsink", "div_body"],
+        adjust_layer=True,
+        shape="island",
+    )
+    assert _total_non_plasma_volume(wrapped) == pytest.approx(_total_non_plasma_volume(base), rel=1e-4)
+    shape_w, origins_w = imprint(wrapped)
+    assert len(shape_w.Solids()) == sum(len(obj.moved(loc).Solids()) for obj, _, loc, _ in wrapped)
+    assert [orig for orig in origins_w.values() if len(orig) > 1] == []
+
+    # Blanket thickness at 270 deg is 37 cm; total 47 cm with adjust_layer=False extends past vv
+    extending = base.add_divertor(
+        poloidal_start=250,
+        poloidal_extent=40,
+        layer_thickness=[2, 5, 40],
+        layer_names=["div_armor", "div_heatsink", "div_body"],
+        adjust_layer=False,
+        shape="island",
+        shape_params={"throat_depth": 15.0},
+    )
+    shape_e, origins_e = imprint(extending)
+    assert len(shape_e.Solids()) == sum(len(obj.moved(loc).Solids()) for obj, _, loc, _ in extending)
+    assert [orig for orig in origins_e.values() if len(orig) > 1] == []
+    assert _total_non_plasma_volume(extending) > _total_non_plasma_volume(base)

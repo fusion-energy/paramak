@@ -674,10 +674,7 @@ def _build_island_profiles(
         }
         pfs_env_faces = layer_profile(pfs_env_pair, minor_radius, major_radius, triangularity, elongation)
         pfs_env = pfs_env_faces[0].fuse(*pfs_env_faces[1:]).clean() if len(pfs_env_faces) > 1 else pfs_env_faces[0]
-        pfs_raw = _profile_faces_for_span(
-            theta_a, theta_b, band_in_fn, band_out_fn, major_radius, minor_radius, triangularity, elongation
-        )
-        pfs_band_faces = cq.Compound.makeCompound(pfs_raw).intersect(pfs_env).Faces()
+        pfs_band_faces = cq.Compound.makeCompound(raw_band).intersect(pfs_env).Faces()
         pfs_outward_band = (
             pfs_band_faces[0].fuse(*pfs_band_faces[1:]).clean()
             if len(pfs_band_faces) > 1
@@ -720,8 +717,8 @@ def _build_island_profiles(
             raise ValueError(f"Island divertor layer {body_name!r} has zero area.")
         divertor_profiles[body_name] = body_faces
 
-    inward_protrusion_faces = cassette.cut(pfs_outward_band).Faces()
-    pumping_throats_faces = pfs_outward_band.intersect(plasma_cut).Faces()
+    inward_protrusion_faces = [f for f in cassette.cut(pfs_outward_band).Faces() if f.Area() > 1e-4]
+    pumping_throats_faces = [f for f in pfs_outward_band.intersect(plasma_cut).Faces() if f.Area() > 1e-4]
     return divertor_profiles, inward_protrusion_faces, pumping_throats_faces
 
 

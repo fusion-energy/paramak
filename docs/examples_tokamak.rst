@@ -178,7 +178,7 @@ Tokamak with parametric divertor
 - ``layer_thickness`` and ``layer_names`` define the divertor layers from the plasma-facing surface outwards along the plasma normal.
 - Setting ``adjust_layer=True`` snaps the outer surface of the last divertor layer to the ``"outer"`` (default) or ``"inner"`` surface of the blanket layer it reaches (or adjacent solid layers when ending in a gap).
 - ``toroidal_full_extent=True`` (default) spans the full reactor ``rotation_angle``; set ``toroidal_full_extent=False`` with ``toroidal_start`` and ``toroidal_extent`` for a partial toroidal divertor.
-- Centre-column cylinders, ``plasma``, and ``vacuum`` are never cut by ``add_divertor``.
+- Centre-column cylinders and ``plasma`` are never cut by ``add_divertor``; ``vacuum`` is also left unchanged for ``shape="conformal"`` (while ``shape="island"`` updates it around the dome and pumping throats).
 
 .. cadquery::
     :select: result
