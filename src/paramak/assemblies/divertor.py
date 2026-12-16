@@ -494,18 +494,35 @@ def add_divertor_to_assembly(
 
     protected_names = set(build.get("protected_names", set()))
     old_part_pair_indices = dict(build.get("part_pair_indices", {}))
+    old_divertor_names = set(build.get("divertor_names", set()))
     new_part_pair_indices = {}
-    new_divertor_names = {existing_remaps.get(name, name) for name in build.get("divertor_names", set())}
+    new_divertor_names = set()
 
     new_assembly = Assembly()
 
-    for obj, full_path, loc, color in assembly:
+    # Process blanket parts first, then previously added divertor parts, so any
+    # blanket split names (<layer>_1, <layer>_2) are claimed before divertor parts.
+    ordered_parts = sorted(
+        list(assembly),
+        key=lambda part: part[1].split("/")[-1] in old_divertor_names,
+    )
+
+    for obj, full_path, loc, color in ordered_parts:
         leaf = full_path.split("/")[-1]
         target_name = existing_remaps.get(leaf, leaf)
 
         if leaf in protected_names:
             new_assembly.add(obj, name=target_name, color=color, loc=loc)
             continue
+
+        if leaf in old_divertor_names and target_name in new_assembly.objects:
+            bumped = _next_free_suffixed_name(target_name.rsplit("_", 1)[0], set(new_assembly.objects))
+            warnings.warn(
+                f"Divertor part {target_name!r} conflicts with a split blanket part; using {bumped!r}.",
+                UserWarning,
+                stacklevel=2,
+            )
+            target_name = bumped
 
         pair_index = old_part_pair_indices.get(leaf)
         if cut_end_pair_index is not None and pair_index is not None and pair_index >= cut_end_pair_index:
@@ -518,6 +535,8 @@ def add_divertor_to_assembly(
             new_assembly.add(obj, name=target_name, color=color, loc=loc)
             if pair_index is not None:
                 new_part_pair_indices[target_name] = pair_index
+            if leaf in old_divertor_names:
+                new_divertor_names.add(target_name)
             continue
 
         cut_result = part_shape.cut(cutter_shape)
@@ -530,12 +549,23 @@ def add_divertor_to_assembly(
         )
         before_names = set(new_assembly.objects)
         new_assembly._add_split_solids(cut_workplane, name=target_name, color=color, number_by_position=True)
+        added = set(new_assembly.objects) - before_names
         if pair_index is not None:
-            for added_name in set(new_assembly.objects) - before_names:
+            for added_name in added:
                 new_part_pair_indices[added_name] = pair_index
+        if leaf in old_divertor_names:
+            new_divertor_names.update(added)
 
     for index, (new_name, orig_name) in enumerate(resolved_names):
         solids = divertor_solids[new_name]
+        if new_name in new_assembly.objects:
+            bumped = _next_free_suffixed_name(orig_name, set(new_assembly.objects))
+            warnings.warn(
+                f"Divertor layer name {new_name!r} conflicts with a split blanket part; using {bumped!r}.",
+                UserWarning,
+                stacklevel=2,
+            )
+            new_name = bumped
         part = cq.Workplane("XY").add(solids[0] if len(solids) == 1 else cq.Compound.makeCompound(solids))
         color = resolve_assembly_color(new_name, index, colors, layer_name=orig_name)
         before_names = set(new_assembly.objects)
