@@ -38,6 +38,22 @@ ISLAND_PARAM_KEYS = {
     "corner_radius",
 }
 
+V_SHAPED_PARAM_KEYS = {
+    "slot_depth",
+    "apex_position",
+    "apex_width",
+    "inner_shoulder_width",
+    "outer_shoulder_width",
+    "inner_lip_height",
+    "outer_lip_height",
+    "corner_radius",
+}
+
+SHAPE_PARAM_KEYS = {
+    "island": ISLAND_PARAM_KEYS,
+    "v-shaped": V_SHAPED_PARAM_KEYS,
+}
+
 
 def _poloidal_profile(outer, upper, inner, lower):
     """Smooth poloidal profile matching tokamak.poloidal_profile."""
@@ -148,18 +164,19 @@ def _validate_divertor_inputs(
     elif not isinstance(colors, dict):
         raise TypeError(f"colors must be a dict or None, not {type(colors).__name__}.")
 
-    if not isinstance(shape, str) or shape not in ("conformal", "island"):
-        raise ValueError(f"shape must be 'conformal' or 'island', not {shape!r}.")
+    if not isinstance(shape, str) or shape not in ("conformal", "island", "v-shaped"):
+        raise ValueError(f"shape must be 'conformal', 'island', or 'v-shaped', not {shape!r}.")
     if shape_params is not None and not isinstance(shape_params, dict):
         raise TypeError(f"shape_params must be a dict or None, not {type(shape_params).__name__}.")
     if shape == "conformal" and shape_params:
-        raise ValueError("shape_params is only supported when shape='island'.")
-    if shape == "island" and shape_params:
-        unknown = sorted(set(shape_params) - ISLAND_PARAM_KEYS)
+        raise ValueError("shape_params is only supported when shape is 'island' or 'v-shaped'.")
+    if shape in SHAPE_PARAM_KEYS and shape_params:
+        valid_keys = SHAPE_PARAM_KEYS[shape]
+        unknown = sorted(set(shape_params) - valid_keys)
         if unknown:
             raise ValueError(
-                f"Unknown shape_params keys for shape='island': {', '.join(unknown)}. "
-                f"Valid keys are: {', '.join(sorted(ISLAND_PARAM_KEYS))}."
+                f"Unknown shape_params keys for shape={shape!r}: {', '.join(unknown)}. "
+                f"Valid keys are: {', '.join(sorted(valid_keys))}."
             )
 
     if rotate_clockwise:
@@ -526,6 +543,245 @@ def _wire_strip_face(wire_a, wire_b):
     return face
 
 
+def _build_pfs_contour(
+    ctrl,
+    theta_a,
+    theta_b,
+    pfs_offset_fn,
+    inward_margin,
+    corner_radius,
+    major_radius,
+    minor_radius,
+    triangularity,
+    elongation,
+):
+    """Builds the shaped plasma-facing XZ wire w_0, outward normal, inner guide wire w_in,
+    and plasma_cut strip between them from normalized (s, d) control points."""
+    s_vals = np.array([c[0] for c in ctrl])
+    d_vals = np.array([c[1] for c in ctrl])
+    thetas = theta_a + s_vals * (theta_b - theta_a)
+    rs, zs = offset_curve_coordinates(
+        major_radius, minor_radius, triangularity, elongation, 0.0, thetas, pfs_offset_fn(thetas) + d_vals
+    )
+    w_0 = _rounded_open_wire(list(zip(rs.tolist(), zs.tolist())), corner_radius)
+
+    r0, z0 = offset_curve_coordinates(
+        major_radius, minor_radius, triangularity, elongation, 0.0, np.array([theta_a]), np.array([float(pfs_offset_fn(theta_a))])
+    )
+    r1, z1 = offset_curve_coordinates(
+        major_radius, minor_radius, triangularity, elongation, 0.0, np.array([theta_a]), np.array([float(pfs_offset_fn(theta_a)) + 5.0])
+    )
+    outward_dir = cq.Vector(float(r1[0] - r0[0]), 0, float(z1[0] - z0[0])).normalized()
+
+    in_thetas = theta_a + np.linspace(-0.08, 1.08, 30) * (theta_b - theta_a)
+    in_r, in_z = offset_curve_coordinates(
+        major_radius, minor_radius, triangularity, elongation, 0.0, in_thetas, pfs_offset_fn(in_thetas) - inward_margin - 5.0
+    )
+    w_in = _rounded_open_wire(list(zip(in_r.tolist(), in_z.tolist())), 0.0)
+    plasma_cut = _wire_strip_face(w_in, w_0)
+    return w_0, outward_dir, w_in, plasma_cut
+
+
+def _resolve_v_shaped_params(shape_params, min_pfs, total_blanket_mid, liner_thickness):
+    """Validates and resolves defaults for shape='v-shaped' parameters."""
+
+    def _get(key, default):
+        val = shape_params.get(key)
+        return default if val is None else val
+
+    headroom = total_blanket_mid - liner_thickness
+    default_depth = min(0.55 * headroom, 25.0) if headroom > 2.0 else max(0.5 * total_blanket_mid, 5.0)
+    slot_depth = float(_get("slot_depth", default_depth))
+    apex_position = float(_get("apex_position", 0.5))
+    apex_width = float(_get("apex_width", 0.0))
+    inner_shoulder_width = float(_get("inner_shoulder_width", 0.15))
+    outer_shoulder_width = float(_get("outer_shoulder_width", 0.15))
+    inner_lip_height = float(_get("inner_lip_height", 0.0))
+    outer_lip_height = float(_get("outer_lip_height", 0.0))
+    corner_radius = float(_get("corner_radius", 2.0))
+
+    validate_positive(slot_depth, "shape_params['slot_depth']")
+    validate_number(apex_position, "shape_params['apex_position']")
+    if not (0.0 <= apex_position <= 1.0):
+        raise ValueError(f"shape_params['apex_position'] ({apex_position:g}) must be between 0 and 1.")
+
+    for key, val in (
+        ("apex_width", apex_width),
+        ("inner_shoulder_width", inner_shoulder_width),
+        ("outer_shoulder_width", outer_shoulder_width),
+        ("inner_lip_height", inner_lip_height),
+        ("outer_lip_height", outer_lip_height),
+        ("corner_radius", corner_radius),
+    ):
+        validate_non_negative(val, f"shape_params[{key!r}]")
+
+    total_span_frac = inner_shoulder_width + outer_shoulder_width + apex_width
+    if total_span_frac >= 0.96:
+        raise ValueError(
+            "shape_params['inner_shoulder_width'] + outer_shoulder_width + apex_width "
+            f"({total_span_frac:g}) must be less than 0.96."
+        )
+
+    if inner_lip_height > 0 and inner_shoulder_width < 0.04:
+        raise ValueError("shape_params['inner_shoulder_width'] must be at least 0.04 when inner_lip_height > 0.")
+    if outer_lip_height > 0 and outer_shoulder_width < 0.04:
+        raise ValueError("shape_params['outer_shoulder_width'] must be at least 0.04 when outer_lip_height > 0.")
+
+    for key, val in (
+        ("inner_lip_height", inner_lip_height),
+        ("outer_lip_height", outer_lip_height),
+    ):
+        if val >= min_pfs - 1.0:
+            raise ValueError(
+                f"shape_params[{key!r}] ({val:g}) must stay clear of the plasma (gap is {min_pfs:g})."
+            )
+
+    return {
+        "slot_depth": slot_depth,
+        "apex_position": apex_position,
+        "apex_width": apex_width,
+        "inner_shoulder_width": inner_shoulder_width,
+        "outer_shoulder_width": outer_shoulder_width,
+        "inner_lip_height": inner_lip_height,
+        "outer_lip_height": outer_lip_height,
+        "corner_radius": corner_radius,
+    }
+
+
+def _build_v_shaped_profiles(
+    theta_a,
+    theta_b,
+    pfs_offset_fn,
+    pairs,
+    first_solid_index,
+    adjust_layer,
+    adjust_layer_with,
+    thicknesses,
+    resolved_names,
+    shape_params,
+    major_radius,
+    minor_radius,
+    triangularity,
+    elongation,
+    margin,
+):
+    """Builds 2D XZ profiles for a conformal V-shaped pocket liner divertor,
+    plus cutter faces and vacuum delta faces."""
+    solid_pairs = [(i, pair) for i, pair in enumerate(pairs) if i >= first_solid_index and pair["type"] == LayerType.SOLID]
+    _, outermost_out_fn = _pair_surface_functions(solid_pairs[-1][1])
+    check_thetas = np.linspace(theta_a, theta_b, 200)
+    min_pfs = float(np.min(pfs_offset_fn(check_thetas)))
+    theta_mid = 0.5 * (theta_a + theta_b)
+    total_blanket_mid = float(outermost_out_fn(theta_mid) - pfs_offset_fn(theta_mid))
+    liner_thickness = float(sum(thicknesses))
+
+    params = _resolve_v_shaped_params(shape_params, min_pfs, total_blanket_mid, liner_thickness)
+    slot_depth = params["slot_depth"]
+    in_sh = params["inner_shoulder_width"]
+    out_sh = params["outer_shoulder_width"]
+    in_lip = params["inner_lip_height"]
+    out_lip = params["outer_lip_height"]
+    apex_pos = params["apex_position"]
+    apex_w = params["apex_width"]
+
+    mouth_start = in_sh
+    mouth_end = 1.0 - out_sh
+    sloped_span = (mouth_end - mouth_start) - apex_w
+    s_apex_start = mouth_start + apex_pos * sloped_span
+    s_apex_end = s_apex_start + apex_w
+    theta_apex = theta_a + (s_apex_start + 0.5 * apex_w) * (theta_b - theta_a)
+
+    if adjust_layer:
+        _, _, _, target_outer_fn, _ = _resolve_layer_offsets(
+            pairs=pairs,
+            theta_a=theta_a,
+            theta_b=theta_b,
+            thicknesses=[liner_thickness, slot_depth],
+            adjust_layer=True,
+            adjust_layer_with=adjust_layer_with,
+        )
+        slot_depth = float(target_outer_fn(theta_apex) - pfs_offset_fn(theta_apex)) - liner_thickness
+
+    ctrl = [(-0.08, 0.0), (-0.04, 0.0), (0.0, 0.0)]
+    if in_sh > 1e-4:
+        if in_lip > 0:
+            ctrl.append((in_sh, -in_lip))
+        else:
+            ctrl.extend([(0.5 * in_sh, 0.0), (in_sh, 0.0)])
+    ctrl.append((s_apex_start, slot_depth))
+    if apex_w > 1e-4:
+        ctrl.append((s_apex_end, slot_depth))
+    if out_sh > 1e-4:
+        if out_lip > 0:
+            ctrl.append((1.0 - out_sh, -out_lip))
+        else:
+            ctrl.extend([(1.0 - out_sh, 0.0), (1.0 - 0.5 * out_sh, 0.0)])
+    ctrl.extend([(1.0, 0.0), (1.04, 0.0), (1.08, 0.0)])
+
+    max_inward = max(in_lip, out_lip)
+    inward_margin = max_inward + 0.5 * (min_pfs - max_inward)
+
+    w_0, outward_dir, w_in, plasma_cut = _build_pfs_contour(
+        ctrl=ctrl,
+        theta_a=theta_a,
+        theta_b=theta_b,
+        pfs_offset_fn=pfs_offset_fn,
+        inward_margin=inward_margin,
+        corner_radius=params["corner_radius"],
+        major_radius=major_radius,
+        minor_radius=minor_radius,
+        triangularity=triangularity,
+        elongation=elongation,
+    )
+
+    cumulative = []
+    running = 0.0
+    for thickness in thicknesses:
+        running += thickness
+        cumulative.append(running)
+    offset_wires = [_offset_open_wire(w_0, dist, outward_dir) for dist in cumulative]
+    wires = [w_0, *offset_wires]
+
+    max_depth = slot_depth + 2.0 * liner_thickness + margin + 10.0
+    sector_raw = _profile_faces_for_span(
+        theta_a,
+        theta_b,
+        lambda theta: pfs_offset_fn(theta) - inward_margin,
+        lambda theta: pfs_offset_fn(theta) + max_depth,
+        major_radius,
+        minor_radius,
+        triangularity,
+        elongation,
+    )
+    sector_band = sector_raw[0] if len(sector_raw) == 1 else sector_raw[0].fuse(*sector_raw[1:]).clean()
+
+    pfs_raw = _profile_faces_for_span(
+        theta_a,
+        theta_b,
+        pfs_offset_fn,
+        lambda theta: pfs_offset_fn(theta) + max_depth,
+        major_radius,
+        minor_radius,
+        triangularity,
+        elongation,
+    )
+    pfs_outward_band = pfs_raw[0] if len(pfs_raw) == 1 else pfs_raw[0].fuse(*pfs_raw[1:]).clean()
+
+    divertor_profiles = {}
+    for index, (new_name, _) in enumerate(resolved_names):
+        strip = _wire_strip_face(wires[index], wires[index + 1])
+        faces = sector_band.intersect(strip).Faces()
+        if not faces:
+            raise ValueError(f"V-shaped divertor layer {new_name!r} has zero area.")
+        divertor_profiles[new_name] = faces
+
+    cutter_faces = sector_band.intersect(_wire_strip_face(w_in, wires[-1])).Faces()
+    liner_band = _wire_strip_face(w_0, wires[-1])
+    inward_protrusion_faces = sector_band.intersect(liner_band).cut(pfs_outward_band).Faces()
+    pumping_throats_faces = pfs_outward_band.intersect(plasma_cut).Faces()
+    return divertor_profiles, cutter_faces, inward_protrusion_faces, pumping_throats_faces
+
+
 def _build_island_profiles(
     theta_a,
     theta_b,
@@ -578,31 +834,21 @@ def _build_island_profiles(
         ctrl.append((1.0 - margin_s, 0.0))
     ctrl.extend([(1.0, 0.0), (1.08, 0.0)])
 
-    s_vals = np.array([c[0] for c in ctrl])
-    d_vals = np.array([c[1] for c in ctrl])
-    thetas = theta_a + s_vals * (theta_b - theta_a)
-    rs, zs = offset_curve_coordinates(
-        major_radius, minor_radius, triangularity, elongation, 0.0, thetas, pfs_offset_fn(thetas) + d_vals
-    )
-    w_0 = _rounded_open_wire(list(zip(rs.tolist(), zs.tolist())), params["corner_radius"])
-
-    r0, z0 = offset_curve_coordinates(
-        major_radius, minor_radius, triangularity, elongation, 0.0, np.array([theta_a]), np.array([float(pfs_offset_fn(theta_a))])
-    )
-    r1, z1 = offset_curve_coordinates(
-        major_radius, minor_radius, triangularity, elongation, 0.0, np.array([theta_a]), np.array([float(pfs_offset_fn(theta_a)) + 5.0])
-    )
-    outward_dir = cq.Vector(float(r1[0] - r0[0]), 0, float(z1[0] - z0[0])).normalized()
-
     max_inward = max(dome_h, in_h, out_h)
     inward_margin = max_inward + 0.5 * (min_pfs - max_inward)
 
-    in_thetas = theta_a + np.linspace(-0.08, 1.08, 30) * (theta_b - theta_a)
-    in_r, in_z = offset_curve_coordinates(
-        major_radius, minor_radius, triangularity, elongation, 0.0, in_thetas, pfs_offset_fn(in_thetas) - inward_margin - 5.0
+    w_0, outward_dir, _, plasma_cut = _build_pfs_contour(
+        ctrl=ctrl,
+        theta_a=theta_a,
+        theta_b=theta_b,
+        pfs_offset_fn=pfs_offset_fn,
+        inward_margin=inward_margin,
+        corner_radius=params["corner_radius"],
+        major_radius=major_radius,
+        minor_radius=minor_radius,
+        triangularity=triangularity,
+        elongation=elongation,
     )
-    w_in = _rounded_open_wire(list(zip(in_r.tolist(), in_z.tolist())), 0.0)
-    plasma_cut = _wire_strip_face(w_in, w_0)
 
     def band_in_fn(theta):
         return pfs_offset_fn(theta) - inward_margin
@@ -739,14 +985,23 @@ def add_divertor_to_assembly(
     )
 
     pairs = get_layer_pairs(build["radial_build"], build["vertical_build"], build["layer_count"])
-    first_solid_index, pfs_offset_fn, layer_fns, cutter_outer_fn, cut_end_pair_index = _resolve_layer_offsets(
-        pairs=pairs,
-        theta_a=theta_a,
-        theta_b=theta_b,
-        thicknesses=thicknesses,
-        adjust_layer=adjust_layer,
-        adjust_layer_with=adjust_layer_with,
-    )
+    if shape == "v-shaped":
+        first_solid_index = next((i for i, pair in enumerate(pairs) if pair["type"] == LayerType.SOLID), None)
+        if first_solid_index is None:
+            raise ValueError("The reactor radial_build has no LayerType.SOLID entries after the plasma.")
+        pfs_offset_fn = _poloidal_profile(*pairs[first_solid_index]["offsets"])
+        layer_fns = None
+        cutter_outer_fn = None
+        cut_end_pair_index = None
+    else:
+        first_solid_index, pfs_offset_fn, layer_fns, cutter_outer_fn, cut_end_pair_index = _resolve_layer_offsets(
+            pairs=pairs,
+            theta_a=theta_a,
+            theta_b=theta_b,
+            thicknesses=thicknesses,
+            adjust_layer=adjust_layer,
+            adjust_layer_with=adjust_layer_with,
+        )
 
     resolved_names, existing_remaps = _resolve_divertor_names(
         raw_names, assembly.names(), build.get("divertor_names", set())
@@ -762,10 +1017,29 @@ def add_divertor_to_assembly(
     min_pfs = float(np.min(pfs_offset_fn(check_thetas)))
     margin = min(0.05 * minor_radius, 0.5 * min_pfs)
 
+    cutter_faces = None
     inward_protrusion_faces = []
     pumping_throats_faces = []
 
-    if shape == "island":
+    if shape == "v-shaped":
+        divertor_profiles, cutter_faces, inward_protrusion_faces, pumping_throats_faces = _build_v_shaped_profiles(
+            theta_a=theta_a,
+            theta_b=theta_b,
+            pfs_offset_fn=pfs_offset_fn,
+            pairs=pairs,
+            first_solid_index=first_solid_index,
+            adjust_layer=adjust_layer,
+            adjust_layer_with=adjust_layer_with,
+            thicknesses=thicknesses,
+            resolved_names=resolved_names,
+            shape_params=shape_params,
+            major_radius=major_radius,
+            minor_radius=minor_radius,
+            triangularity=triangularity,
+            elongation=elongation,
+            margin=margin,
+        )
+    elif shape == "island":
         divertor_profiles, inward_protrusion_faces, pumping_throats_faces = _build_island_profiles(
             theta_a=theta_a,
             theta_b=theta_b,
@@ -819,58 +1093,119 @@ def add_divertor_to_assembly(
             )
             for (new_name, _), (inner_fn, outer_fn) in zip(resolved_names, layer_fns)
         }
+    # Extend the cutter slightly past the plasma-facing surface (and past the
+    # adjusted outer boundary) so spline tolerances never leave thin slivers.
+    if cutter_faces is None:
+        def cutter_inner_fn(theta):
+            return pfs_offset_fn(theta) - margin
+
+        if adjust_layer:
+            def cutter_outer_with_margin_fn(theta):
+                return cutter_outer_fn(theta) + margin
+        else:
+            cutter_outer_with_margin_fn = cutter_outer_fn
+
+        cutter_faces = _profile_faces_for_span(
+            theta_a,
+            theta_b,
+            cutter_inner_fn,
+            cutter_outer_with_margin_fn,
+            major_radius,
+            minor_radius,
+            triangularity,
+            elongation,
+        )
+
+    cutter_comp_2d = cq.Compound.makeCompound(cutter_faces)
+    cutter_box_2d = cutter_comp_2d.BoundingBox()
+
+    protected_names = set(build.get("protected_names", set()))
+    old_part_pair_indices = dict(build.get("part_pair_indices", {}))
+    old_part_2d = dict(build.get("part_2d", {}))
+    old_divertor_names = set(build.get("divertor_names", set()))
+
+    # Process blanket parts first, then previously added divertor parts, so any
+    # blanket split names (<layer>_1, <layer>_2) are claimed before divertor parts.
+    ordered_parts = sorted(
+        list(assembly),
+        key=lambda part: part[1].split("/")[-1] in old_divertor_names,
+    )
+
+    cut_2d_by_part = {}
+    need_3d_cutter = False
+    to_revolve = dict(divertor_profiles)
+
+    for part_idx, (obj, full_path, loc, _color) in enumerate(ordered_parts):
+        leaf = full_path.split("/")[-1]
+        if leaf in protected_names:
+            continue
+        pair_index = old_part_pair_indices.get(leaf)
+        if cut_end_pair_index is not None and pair_index is not None and pair_index >= cut_end_pair_index:
+            continue
+        if leaf in old_part_2d:
+            faces_2d = old_part_2d[leaf]
+            part_comp_2d = cq.Compound.makeCompound(faces_2d)
+            part_box_2d = part_comp_2d.BoundingBox()
+            if not (
+                part_box_2d.xmax < cutter_box_2d.xmin - 1e-6
+                or cutter_box_2d.xmax < part_box_2d.xmin - 1e-6
+                or part_box_2d.zmax < cutter_box_2d.zmin - 1e-6
+                or cutter_box_2d.zmax < part_box_2d.zmin - 1e-6
+            ):
+                remaining_2d = part_comp_2d.cut(cutter_comp_2d).Faces()
+                entry_keys = []
+                for face_idx, face in enumerate(remaining_2d):
+                    key = f"__part2d_{part_idx}_{face_idx}"
+                    to_revolve[key] = [face]
+                    entry_keys.append((key, face))
+                cut_2d_by_part[leaf] = entry_keys
+        else:
+            need_3d_cutter = True
+
     new_vacuum_2d = list(build.get("vacuum_2d", []))
     plasma_2d = build.get("plasma_2d")
     full_toroidal = t_extent >= float(build["rotation_angle"]) - 1e-9
     sector_vac_solids = None
     sector_plasma_solids = None
-    if shape == "island" and new_vacuum_2d:
+    if shape in ("island", "v-shaped") and new_vacuum_2d:
         vac_comp = cq.Compound.makeCompound(new_vacuum_2d)
         if pumping_throats_faces:
             vac_comp = vac_comp.fuse(cq.Compound.makeCompound(pumping_throats_faces))
         if inward_protrusion_faces:
             vac_comp = vac_comp.cut(cq.Compound.makeCompound(inward_protrusion_faces))
         new_vacuum_2d = vac_comp.clean().Faces()
-        divertor_profiles_to_revolve = {**divertor_profiles, VACUUM_NAME: new_vacuum_2d}
         if full_toroidal and plasma_2d is not None:
-            divertor_profiles_to_revolve["plasma"] = [plasma_2d]
-    else:
-        divertor_profiles_to_revolve = divertor_profiles
+            to_revolve["plasma"] = [plasma_2d]
+        to_revolve[VACUUM_NAME] = new_vacuum_2d
 
-    revolved = revolve_cross_section(divertor_profiles_to_revolve, t_extent, revolve_start)
+    revolved = revolve_cross_section(to_revolve, t_extent, revolve_start)
     if VACUUM_NAME in revolved:
         sector_vac_solids = revolved.pop(VACUUM_NAME)
     if "plasma" in revolved:
         sector_plasma_solids = revolved.pop("plasma")
+
+    revolved_part_2d_solids = {}
+    for leaf, entry_keys in cut_2d_by_part.items():
+        solids_and_faces = []
+        for key, face in entry_keys:
+            for sol in revolved.pop(key, []):
+                solids_and_faces.append((sol, face))
+        revolved_part_2d_solids[leaf] = solids_and_faces
+
     divertor_solids = revolved
 
-    # Extend the cutter slightly past the plasma-facing surface (and past the
-    # adjusted outer boundary) so spline tolerances never leave thin slivers.
-    def cutter_inner_fn(theta):
-        return pfs_offset_fn(theta) - margin
-
-    if adjust_layer:
-        def cutter_outer_with_margin_fn(theta):
-            return cutter_outer_fn(theta) + margin
-    else:
-        cutter_outer_with_margin_fn = cutter_outer_fn
-
-    cutter_faces = _profile_faces_for_span(
-        theta_a,
-        theta_b,
-        cutter_inner_fn,
-        cutter_outer_with_margin_fn,
-        major_radius,
-        minor_radius,
-        triangularity,
-        elongation,
-    )
-    cutter_solids = revolve_cross_section({"cutter": cutter_faces}, t_extent, revolve_start)["cutter"]
-    cutter_shape = cutter_solids[0] if len(cutter_solids) == 1 else cq.Compound.makeCompound(cutter_solids)
-    cutter_box = cutter_shape.BoundingBox()
+    cutter_shape = None
+    cutter_box = None
+    if need_3d_cutter:
+        cutter_solids = revolve_cross_section({"cutter": cutter_faces}, t_extent, revolve_start)["cutter"]
+        cutter_shape = cutter_solids[0] if len(cutter_solids) == 1 else cq.Compound.makeCompound(cutter_solids)
+        cutter_box = cutter_shape.BoundingBox()
 
     all_divertor_solids = [solid for solids in divertor_solids.values() for solid in solids]
-    divertor_box = cq.Compound.makeCompound([cutter_shape, *all_divertor_solids]).BoundingBox()
+    bbox_shapes = list(all_divertor_solids)
+    if cutter_shape is not None:
+        bbox_shapes.append(cutter_shape)
+    divertor_box = cq.Compound.makeCompound(bbox_shapes).BoundingBox()
 
     # Centre column parts must never be cut; trim the divertor (and pumping pockets) against them if they touch.
     center_column_names = build.get("center_column_names", set())
@@ -882,7 +1217,9 @@ def add_divertor_to_assembly(
             if bounding_boxes_overlap(divertor_box, col_shape.BoundingBox()):
                 center_column_shapes.append(col_shape)
 
+    divertor_trimmed_by_cc = False
     if center_column_shapes:
+        divertor_trimmed_by_cc = True
         for new_name, _ in resolved_names:
             solids = divertor_solids[new_name]
             compound = solids[0] if len(solids) == 1 else cq.Compound.makeCompound(solids)
@@ -904,20 +1241,30 @@ def add_divertor_to_assembly(
                 vac_compound = vac_compound.cut(column_shape)
             sector_vac_solids = vac_compound.Solids()
 
-    protected_names = set(build.get("protected_names", set()))
-    old_part_pair_indices = dict(build.get("part_pair_indices", {}))
-    old_divertor_names = set(build.get("divertor_names", set()))
+    sector_wedge = None
+    if not full_toroidal:
+        ref_bbox = None
+        for obj, _path, loc, _color in assembly:
+            b = _part_world_shape(obj, loc).BoundingBox()
+            if ref_bbox is None:
+                ref_bbox = b
+            else:
+                ref_bbox.add(b)
+        size = 4.0 * max(
+            abs(ref_bbox.xmax), abs(ref_bbox.xmin), abs(ref_bbox.ymax),
+            abs(ref_bbox.ymin), abs(ref_bbox.zmax), abs(ref_bbox.zmin),
+        )
+        sector_wedge = (
+            sector_region((t_start, 0.0), (t_start + t_extent, 0.0), size)
+            .val()
+            .rotate((0, 0, 0), (0, 0, 1), build["rotation_start_angle"])
+        )
+
     new_part_pair_indices = {}
+    new_part_2d = {}
     new_divertor_names = set()
 
     new_assembly = Assembly()
-
-    # Process blanket parts first, then previously added divertor parts, so any
-    # blanket split names (<layer>_1, <layer>_2) are claimed before divertor parts.
-    ordered_parts = sorted(
-        list(assembly),
-        key=lambda part: part[1].split("/")[-1] in old_divertor_names,
-    )
 
     for obj, full_path, loc, color in ordered_parts:
         leaf = full_path.split("/")[-1]
@@ -941,20 +1288,11 @@ def add_divertor_to_assembly(
                     if extra_cuts and plasma_obj is not None
                     else list(sector_vac_solids)
                 )
-                if t_extent >= float(build["rotation_angle"]) - 1e-9:
+                if full_toroidal:
                     vac_solids = vac_sector_list
                 else:
                     vac_shape = _part_world_shape(obj, loc)
-                    bbox = vac_shape.BoundingBox()
-                    size = 4.0 * max(
-                        abs(bbox.xmax), abs(bbox.xmin), abs(bbox.ymax), abs(bbox.ymin), abs(bbox.zmax), abs(bbox.zmin)
-                    )
-                    sector = (
-                        sector_region((t_start, 0.0), (t_start + t_extent, 0.0), size)
-                        .val()
-                        .rotate((0, 0, 0), (0, 0, 1), build["rotation_start_angle"])
-                    )
-                    outside = vac_shape.cut(sector)
+                    outside = vac_shape.cut(sector_wedge)
                     vac_fused = outside.fuse(*vac_sector_list).clean()
                     vac_solids = vac_fused.Solids()
                 vac_obj = cq.Workplane("XY").add(
@@ -978,6 +1316,52 @@ def add_divertor_to_assembly(
         if cut_end_pair_index is not None and pair_index is not None and pair_index >= cut_end_pair_index:
             new_assembly.add(obj, name=target_name, color=color, loc=loc)
             new_part_pair_indices[target_name] = pair_index
+            if full_toroidal and leaf in old_part_2d:
+                new_part_2d[target_name] = old_part_2d[leaf]
+            continue
+
+        if leaf in old_part_2d:
+            if leaf not in cut_2d_by_part:
+                new_assembly.add(obj, name=target_name, color=color, loc=loc)
+                if pair_index is not None:
+                    new_part_pair_indices[target_name] = pair_index
+                if leaf in old_divertor_names:
+                    new_divertor_names.add(target_name)
+                if full_toroidal:
+                    new_part_2d[target_name] = old_part_2d[leaf]
+                continue
+
+            solids_and_faces = revolved_part_2d_solids[leaf]
+            if full_toroidal:
+                remaining_solids = [sol for sol, _ in solids_and_faces]
+            else:
+                part_shape = _part_world_shape(obj, loc)
+                outside = part_shape.cut(sector_wedge)
+                sector_sols = [sol for sol, _ in solids_and_faces]
+                fused = outside.fuse(*sector_sols).clean() if sector_sols else outside
+                remaining_solids = fused.Solids()
+
+            if not remaining_solids:
+                continue
+
+            cut_workplane = cq.Workplane("XY").add(
+                remaining_solids[0] if len(remaining_solids) == 1 else cq.Compound.makeCompound(remaining_solids)
+            )
+            before_names = set(new_assembly.objects)
+            new_assembly._add_split_solids(cut_workplane, name=target_name, color=color, number_by_position=True)
+            added = sorted(set(new_assembly.objects) - before_names)
+            if pair_index is not None:
+                for added_name in added:
+                    new_part_pair_indices[added_name] = pair_index
+            if leaf in old_divertor_names:
+                new_divertor_names.update(added)
+            if full_toroidal and len(solids_and_faces) == len(added):
+                for added_name in added:
+                    added_obj = new_assembly.objects[added_name].obj
+                    added_sol = added_obj.val() if isinstance(added_obj, cq.Workplane) else added_obj
+                    matched_faces = [f for sol, f in solids_and_faces if sol.wrapped.IsSame(added_sol.wrapped)]
+                    if matched_faces:
+                        new_part_2d[added_name] = matched_faces
             continue
 
         part_shape = _part_world_shape(obj, loc)
@@ -1020,7 +1404,10 @@ def add_divertor_to_assembly(
         color = resolve_assembly_color(new_name, index, colors, layer_name=orig_name)
         before_names = set(new_assembly.objects)
         new_assembly._add_split_solids(part, name=new_name, color=cq.Color(*color), number_by_position=True)
-        new_divertor_names.update(set(new_assembly.objects) - before_names)
+        added = set(new_assembly.objects) - before_names
+        new_divertor_names.update(added)
+        if full_toroidal and not divertor_trimmed_by_cc and len(added) == 1:
+            new_part_2d[next(iter(added))] = list(divertor_profiles[resolved_names[index][0]])
 
     assembly._copy_metadata(new_assembly)
     new_build = dict(build)
@@ -1028,7 +1415,8 @@ def add_divertor_to_assembly(
     new_build["protected_names"] = protected_names
     new_build["divertor_names"] = new_divertor_names
     new_build["part_pair_indices"] = new_part_pair_indices
-    if t_extent >= float(build["rotation_angle"]) - 1e-9:
+    new_build["part_2d"] = new_part_2d if full_toroidal else {}
+    if full_toroidal:
         new_build["vacuum_2d"] = list(new_vacuum_2d)
     new_assembly._tokamak_build = new_build
 

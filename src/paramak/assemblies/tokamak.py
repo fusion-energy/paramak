@@ -704,10 +704,12 @@ def tokamak(
     center_column_names = set()
     protected_names = set(cut_names) | set(intersect_names) | {"plasma", VACUUM_NAME}
     part_pair_indices = {}
+    part_2d = {}
+    track_2d = not extra_cut_shapes and not extra_intersect_shapes and toroidal_build is None
 
     cutters = extra_cut_shapes + extra_intersect_shapes
     radial_layer_names = []
-    for entry, name in zip(inner_radial_build + blanket_layers, layer_names):
+    for index, (entry, name) in enumerate(zip(inner_radial_build + blanket_layers, layer_names)):
         # pieces of a segmented layer share the color of the layer they came from
         radial_layer_name = getattr(entry, "layer_name", name)
         if radial_layer_name not in radial_layer_names:
@@ -727,6 +729,9 @@ def tokamak(
             pair_index = layer_name_to_pair_index[radial_layer_name]
             for added_name in added_names:
                 part_pair_indices[added_name] = pair_index
+            if track_2d and len(added_names) == 1:
+                blanket_index = index - len(inner_radial_build)
+                part_2d[next(iter(added_names))] = list(layer_profiles[blanket_index][1])
 
     my_assembly.add(plasma, name="plasma", color=cq.Color(*resolve_assembly_color("plasma", None, colors)))
     # the extra cut shapes are added whole and can reach into the vacuum, the
@@ -754,6 +759,7 @@ def tokamak(
         "protected_names": protected_names,
         "divertor_names": set(),
         "part_pair_indices": part_pair_indices,
+        "part_2d": part_2d,
         "vacuum_2d": list(vacuum_2d),
         "plasma_2d": plasma_profile,
         "extra_cut_shapes": list(extra_cut_shapes),

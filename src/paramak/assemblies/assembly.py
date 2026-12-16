@@ -33,6 +33,7 @@ class Assembly(cq.Assembly):
             for key in ("center_column_names", "protected_names", "divertor_names"):
                 copied[key] = set(copied.get(key, set()))
             copied["part_pair_indices"] = dict(copied.get("part_pair_indices", {}))
+            copied["part_2d"] = {k: list(v) for k, v in copied.get("part_2d", {}).items()}
             copied["vacuum_2d"] = list(copied.get("vacuum_2d", []))
             copied["plasma_2d"] = copied.get("plasma_2d")
             copied["extra_cut_shapes"] = list(copied.get("extra_cut_shapes", []))
@@ -54,6 +55,13 @@ class Assembly(cq.Assembly):
             for mapped_name in name_groups.get(name, [name]):
                 updated_indices[mapped_name] = pair_index
         build["part_pair_indices"] = updated_indices
+
+        updated_2d = {}
+        for name, faces in build.get("part_2d", {}).items():
+            mapped = name_groups.get(name, [name])
+            if len(mapped) == 1:
+                updated_2d[mapped[0]] = faces
+        build["part_2d"] = updated_2d
 
     def names(self):
         names = []
@@ -186,14 +194,19 @@ class Assembly(cq.Assembly):
             toroidal_full_extent: if True (default), spans the full reactor
                 ``rotation_angle`` and ignores ``toroidal_start`` / ``toroidal_extent``.
             colors: optional color mapping keyed by divertor layer name.
-            shape: divertor cross-section profile shape, ``"conformal"`` (default)
-                or ``"island"`` (W-shaped cassette with targets, pumping throats,
-                and central dome).
-            shape_params: optional dictionary of geometry parameters for
-                ``shape="island"``: ``dome_height``, ``dome_width``,
+            shape: divertor cross-section profile shape, ``"conformal"`` (default),
+                ``"island"`` (W-shaped cassette with targets, pumping throats,
+                and central dome), or ``"v-shaped"`` (conformal liner following a
+                deep V-shaped pocket into the blanket).
+            shape_params: optional dictionary of geometry parameters.
+                For ``shape="island"``: ``dome_height``, ``dome_width``,
                 ``throat_depth``, ``throat_width``, ``inner_throat_width``,
                 ``outer_throat_width``, ``inner_target_height``,
                 ``outer_target_height``, and ``corner_radius``.
+                For ``shape="v-shaped"``: ``slot_depth``, ``apex_position``,
+                ``apex_width``, ``inner_shoulder_width``,
+                ``outer_shoulder_width``, ``inner_lip_height``,
+                ``outer_lip_height``, and ``corner_radius``.
         """
         return add_divertor_to_assembly(
             self,
