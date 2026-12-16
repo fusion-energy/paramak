@@ -300,6 +300,84 @@ Tokamak with lower and upper parametric divertors
         )
     )
 
+.. _tokamak_island_divertor:
+
+Tokamak with island divertor
+----------------------------
+
+- Pass ``shape="island"`` to :meth:`~paramak.assemblies.assembly.Assembly.add_divertor` for a W-shaped divertor cassette with inner/outer targets, two pumping throats, and a central dome.
+- The first ``n - 1`` layers in ``layer_thickness`` (such as ``armor`` and ``heatsink``) offset uniformly outward along the W-shaped plasma-facing contour, while the final layer (``body``) fills the cassette behind them out to the outer blanket curve (supporting ``adjust_layer=True``).
+- ``vacuum`` is automatically trimmed around the inward dome/targets and expanded into the pumping throats so volumes stay non-overlapping.
+- Optional ``shape_params`` dictionary keys:
+
+  - ``dome_height`` (cm): inward protrusion of the central dome peak toward the plasma (clamped clear of ``plasma``).
+  - ``dome_width`` (0–1): fraction of the poloidal span occupied by the central dome.
+  - ``throat_depth`` (cm): outward depth of the inner and outer pumping pockets into the cassette.
+  - ``throat_width`` (0–0.5): fraction of the poloidal span occupied by each pumping throat.
+  - ``inner_target_height``, ``outer_target_height`` (cm): optional inward height of the inner and outer target shoulders (default ``0.0``).
+  - ``corner_radius`` (cm): fillet radius at W-profile corners (default ``3.0``; set ``0.0`` for sharp polygonal corners).
+
+.. cadquery::
+    :select: result
+    :width: 100%
+    :height: 600px
+
+    import paramak
+
+    result = paramak.tokamak(
+        radial_build=[
+            (paramak.LayerType.GAP, 10),
+            (paramak.LayerType.SOLID, 30, "central column"),
+            (paramak.LayerType.SOLID, 15),
+            (paramak.LayerType.SOLID, 20),
+            (paramak.LayerType.SOLID, 40),
+            (paramak.LayerType.SOLID, 5),
+            (paramak.LayerType.SOLID, 2),
+            (paramak.LayerType.GAP, 60),
+            (paramak.LayerType.PLASMA, 300),
+            (paramak.LayerType.GAP, 60),
+            (paramak.LayerType.SOLID, 2, "armor"),
+            (paramak.LayerType.SOLID, 5, "first wall"),
+            (paramak.LayerType.SOLID, 50, "breeder"),
+            (paramak.LayerType.SOLID, 20, "bss"),
+            (paramak.LayerType.SOLID, 15, "vacuum shield"),
+        ],
+        vertical_build=[
+            (paramak.LayerType.SOLID, 15),
+            (paramak.LayerType.SOLID, 20),
+            (paramak.LayerType.SOLID, 40),
+            (paramak.LayerType.SOLID, 5),
+            (paramak.LayerType.SOLID, 2),
+            (paramak.LayerType.GAP, 60),
+            (paramak.LayerType.PLASMA, 600),
+            (paramak.LayerType.GAP, 60),
+            (paramak.LayerType.SOLID, 2),
+            (paramak.LayerType.SOLID, 5),
+            (paramak.LayerType.SOLID, 40),
+            (paramak.LayerType.SOLID, 20),
+            (paramak.LayerType.SOLID, 15),
+        ],
+        triangularity=0.55,
+        rotation_angle=180,
+    ).add_divertor(
+        poloidal_start=250,
+        poloidal_extent=40,
+        layer_thickness=[2, 5, 25],
+        layer_names=["armor", "heatsink", "body"],
+        adjust_layer=True,
+        adjust_layer_with="outer",
+        shape="island",
+        shape_params={
+            "dome_height": 16.0,
+            "dome_width": 0.34,
+            "throat_depth": 34.0,
+            "throat_width": 0.22,
+            "inner_target_height": 0.0,
+            "outer_target_height": 0.0,
+            "corner_radius": 2.0,
+        },
+    )
+
 Tokamak with poloidal field coils
 ---------------------------------
 
