@@ -16,4 +16,5 @@ python examples/tokamak_with_pf_magnets.py
 python examples/tokamak_with_pf_tf_magnets_divertor.py
 python examples/tokamak_with_lower_divertor.py
 python examples/tokamak_with_lower_and_upper_divertor.py
+python examples/tokamak_with_eu_demo_like_divertor.py
 python examples/reactors_from_papers.py
