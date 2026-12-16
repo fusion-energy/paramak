@@ -620,7 +620,7 @@ def tokamak(
         for pair in get_layer_pairs(radial_build, vertical_build, len(column_profiles))
         if pair["type"] == LayerType.SOLID
     )
-    vacuum = vacuum_profile(
+    vacuum_2d = vacuum_profile(
         [plasma_profile], layer_profile(first_wall, minor_radius, major_radius, triangularity, elongation)
     )
 
@@ -629,7 +629,7 @@ def tokamak(
     # centre column, the blanket layers from the plasma outwards, the plasma
     # and the vacuum
     profiles = (
-        [faces for _, faces in column_profiles] + [faces for _, faces, _ in layer_profiles] + [[plasma_profile], vacuum]
+        [faces for _, faces in column_profiles] + [faces for _, faces, _ in layer_profiles] + [[plasma_profile], vacuum_2d]
     )
     solids = revolve_cross_section(dict(enumerate(profiles)), rotation_angle)
     inner_radial_build = [named_part(solids[index], name) for index, (name, _) in enumerate(column_profiles)]
@@ -754,6 +754,9 @@ def tokamak(
         "protected_names": protected_names,
         "divertor_names": set(),
         "part_pair_indices": part_pair_indices,
+        "vacuum_2d": list(vacuum_2d),
+        "plasma_2d": plasma_profile,
+        "extra_cut_shapes": list(extra_cut_shapes),
     }
 
     return my_assembly

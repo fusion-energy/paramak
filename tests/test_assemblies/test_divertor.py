@@ -470,3 +470,155 @@ def test_divertor_validation_and_unsupported_reactor():
         base.add_divertor(
             255, 30, [5], ["d1"], toroidal_full_extent=False, toroidal_start=60, toroidal_extent=40
         )
+
+
+def _total_non_plasma_volume(assembly):
+    from OCP.BRepGProp import BRepGProp
+    from OCP.GProp import GProp_GProps
+
+    total = 0.0
+    for obj, name, loc, _color in assembly:
+        if name.split("/")[-1] == "plasma":
+            continue
+        props = GProp_GProps()
+        BRepGProp.VolumeProperties_s(obj.moved(loc).wrapped, props, 1e-6)
+        total += props.Mass()
+    return total
+
+
+@pytest.mark.parametrize("adjust_layer", [False, True])
+def test_island_divertor_multi_layer_and_volume_conservation(adjust_layer):
+    base = _named_blanket_tokamak(rotation_angle=90)
+    base_vols = _volumes(base)
+
+    res = base.add_divertor(
+        poloidal_start=250,
+        poloidal_extent=40,
+        layer_thickness=[2, 5, 15],
+        layer_names=["div_armor", "div_heatsink", "div_body"],
+        adjust_layer=adjust_layer,
+        adjust_layer_with="outer",
+        shape="island",
+    )
+
+    assert "div_armor" in res.names()
+    assert "div_heatsink" in res.names()
+    assert "div_body" in res.names()
+    res_vols = _volumes(res)
+    assert res_vols["plasma"] == pytest.approx(base_vols["plasma"], rel=1e-6)
+    assert res_vols["vv_cc"] == pytest.approx(base_vols["vv_cc"], rel=1e-6)
+    # Island divertor redistributes space between blanket, divertor, and vacuum with zero overlap
+    assert _total_non_plasma_volume(res) == pytest.approx(_total_non_plasma_volume(base), rel=1e-4)
+    for obj, *_ in res:
+        assert obj.isValid()
+
+
+@pytest.mark.parametrize("corner_radius", [0.0, 4.0])
+def test_island_divertor_corners_and_raised_targets(corner_radius):
+    base = _named_blanket_tokamak(rotation_angle=90)
+    res = base.add_divertor(
+        poloidal_start=250,
+        poloidal_extent=40,
+        layer_thickness=[2, 4, 15],
+        layer_names=["div_armor", "div_heatsink", "div_body"],
+        adjust_layer=True,
+        shape="island",
+        shape_params={
+            "dome_height": 18.0,
+            "dome_width": 0.30,
+            "throat_depth": 10.0,
+            "throat_width": 0.18,
+            "inner_target_height": 6.0,
+            "outer_target_height": 5.0,
+            "corner_radius": corner_radius,
+        },
+    )
+    assert _total_non_plasma_volume(res) == pytest.approx(_total_non_plasma_volume(base), rel=1e-4)
+    for obj, *_ in res:
+        assert obj.isValid()
+
+
+def test_island_divertor_single_layer_and_double_null():
+    base = _named_blanket_tokamak(rotation_angle=90)
+    res = (
+        base.add_divertor(
+            poloidal_start=250,
+            poloidal_extent=40,
+            layer_thickness=[25],
+            layer_names=["lower_div"],
+            adjust_layer=True,
+            shape="island",
+        )
+        .add_divertor(
+            poloidal_start=70,
+            poloidal_extent=40,
+            layer_thickness=[2, 5, 15],
+            layer_names=["upper_armor", "upper_heatsink", "upper_body"],
+            adjust_layer=True,
+            shape="island",
+        )
+    )
+    assert "lower_div" in res.names()
+    assert "upper_armor" in res.names()
+    assert "upper_heatsink" in res.names()
+    assert "upper_body" in res.names()
+    assert _total_non_plasma_volume(res) == pytest.approx(_total_non_plasma_volume(base), rel=1e-4)
+
+
+@pytest.mark.parametrize("toroidal_full_extent", [True, False])
+def test_island_divertor_imprints_without_overlaps(toroidal_full_extent):
+    from collections import defaultdict
+
+    base = _named_blanket_tokamak(rotation_angle=90)
+    kwargs = {} if toroidal_full_extent else {"toroidal_start": 15, "toroidal_extent": 45}
+    reactor = base.add_divertor(
+        poloidal_start=250,
+        poloidal_extent=40,
+        layer_thickness=[2, 5, 15],
+        layer_names=["div_armor", "div_heatsink", "div_body"],
+        adjust_layer=True,
+        adjust_layer_with="outer",
+        toroidal_full_extent=toroidal_full_extent,
+        shape="island",
+        **kwargs,
+    )
+
+    solid_count = sum(len(obj.moved(loc).Solids()) for obj, _, loc, _ in reactor)
+    shape, origins = imprint(reactor)
+    assert len(shape.Solids()) == solid_count
+    assert [orig for orig in origins.values() if len(orig) > 1] == []
+
+    parts_on_face = defaultdict(set)
+    for solid, solid_origins in origins.items():
+        for face in solid.Faces():
+            parts_on_face[face].update(origin.split("/")[-1] for origin in solid_origins)
+    shared = {tuple(sorted(parts)) for parts in parts_on_face.values() if len(parts) == 2}
+    assert ("div_armor", "vacuum") in shared
+    assert ("div_armor", "div_heatsink") in shared
+    assert ("div_body", "div_heatsink") in shared
+    assert ("div_body", "vv") in shared
+
+
+def test_island_shape_validation():
+    base = _named_blanket_tokamak(rotation_angle=90)
+    with pytest.raises(ValueError, match="shape must be"):
+        base.add_divertor(250, 40, [2, 5, 15], ["a", "h", "b"], shape="invalid")
+
+    with pytest.raises(ValueError, match="only supported when shape='island'"):
+        base.add_divertor(250, 40, [2, 5, 15], ["a", "h", "b"], shape="conformal", shape_params={"dome_height": 10})
+
+    with pytest.raises(ValueError, match="Unknown shape_params"):
+        base.add_divertor(250, 40, [2, 5, 15], ["a", "h", "b"], shape="island", shape_params={"bad_key": 10})
+
+    with pytest.raises(ValueError, match="clear of the plasma"):
+        base.add_divertor(250, 40, [2, 5, 15], ["a", "h", "b"], shape="island", shape_params={"dome_height": 60.0})
+
+    with pytest.raises(ValueError, match="total divertor depth"):
+        base.add_divertor(
+            250, 40, [2, 5, 15], ["a", "h", "b"], adjust_layer=False, shape="island", shape_params={"throat_depth": 18.0}
+        )
+
+    with pytest.raises(ValueError, match="less than 0.98"):
+        base.add_divertor(
+            250, 40, [2, 5, 15], ["a", "h", "b"], shape="island", shape_params={"dome_width": 0.6, "throat_width": 0.25}
+        )

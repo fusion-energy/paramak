@@ -33,6 +33,9 @@ class Assembly(cq.Assembly):
             for key in ("center_column_names", "protected_names", "divertor_names"):
                 copied[key] = set(copied.get(key, set()))
             copied["part_pair_indices"] = dict(copied.get("part_pair_indices", {}))
+            copied["vacuum_2d"] = list(copied.get("vacuum_2d", []))
+            copied["plasma_2d"] = copied.get("plasma_2d")
+            copied["extra_cut_shapes"] = list(copied.get("extra_cut_shapes", []))
             target._tokamak_build = copied
 
     def _remap_tokamak_build(self, name_groups):
@@ -154,6 +157,8 @@ class Assembly(cq.Assembly):
         toroidal_extent: float | None = None,
         toroidal_full_extent: bool = True,
         colors: dict | None = None,
+        shape: str = "conformal",
+        shape_params: dict | None = None,
     ) -> Assembly:
         """Returns a new Assembly with a parametric multi-layer divertor replacing
         the overlapping blanket volume.
@@ -181,6 +186,13 @@ class Assembly(cq.Assembly):
             toroidal_full_extent: if True (default), spans the full reactor
                 ``rotation_angle`` and ignores ``toroidal_start`` / ``toroidal_extent``.
             colors: optional color mapping keyed by divertor layer name.
+            shape: divertor cross-section profile shape, ``"conformal"`` (default)
+                or ``"island"`` (W-shaped cassette with targets, pumping throats,
+                and central dome).
+            shape_params: optional dictionary of geometry parameters for
+                ``shape="island"``: ``dome_height``, ``dome_width``,
+                ``throat_depth``, ``throat_width``, ``inner_target_height``,
+                ``outer_target_height``, and ``corner_radius``.
         """
         return add_divertor_to_assembly(
             self,
@@ -195,6 +207,8 @@ class Assembly(cq.Assembly):
             toroidal_extent=toroidal_extent,
             toroidal_full_extent=toroidal_full_extent,
             colors=colors,
+            shape=shape,
+            shape_params=shape_params,
         )
 
     def _add_split_solids(self, obj, name, color=None, loc=None, number_by_position=False):
