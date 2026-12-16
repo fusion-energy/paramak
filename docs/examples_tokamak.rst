@@ -168,6 +168,138 @@ Tokamak with custom divertor
         extra_intersect_shapes=[divertor_lower]
     )
 
+.. _tokamak_parametric_divertor:
+
+Tokamak with parametric divertor
+--------------------------------
+
+- Assemblies built with :func:`paramak.tokamak` or :func:`paramak.tokamak_from_plasma` provide :meth:`~paramak.assemblies.assembly.Assembly.add_divertor` to replace a poloidal and toroidal span of the blanket with a multi-layer divertor without overlapping volumes.
+- ``poloidal_start`` and ``poloidal_extent`` (in degrees, measured counter-clockwise from the outboard midplane by default, or clockwise when ``rotate_clockwise=True``) set the poloidal span.
+- ``layer_thickness`` and ``layer_names`` define the divertor layers from the plasma-facing surface outwards along the plasma normal.
+- Setting ``adjust_layer=True`` snaps the outer surface of the last divertor layer to the ``"outer"`` (default) or ``"inner"`` surface of the blanket layer it reaches (or adjacent solid layers when ending in a gap).
+- ``toroidal_full_extent=True`` (default) spans the full reactor ``rotation_angle``; set ``toroidal_full_extent=False`` with ``toroidal_start`` and ``toroidal_extent`` for a partial toroidal divertor.
+- Centre-column cylinders, ``plasma``, and ``vacuum`` are never cut by ``add_divertor``.
+
+.. cadquery::
+    :select: result
+    :width: 100%
+    :height: 600px
+
+    import paramak
+
+    result = paramak.tokamak(
+        radial_build=[
+            (paramak.LayerType.GAP, 10),
+            (paramak.LayerType.SOLID, 30, "central column"),
+            (paramak.LayerType.SOLID, 15),
+            (paramak.LayerType.SOLID, 20),
+            (paramak.LayerType.SOLID, 40),
+            (paramak.LayerType.SOLID, 5),
+            (paramak.LayerType.SOLID, 2),
+            (paramak.LayerType.GAP, 60),
+            (paramak.LayerType.PLASMA, 300),
+            (paramak.LayerType.GAP, 60),
+            (paramak.LayerType.SOLID, 2, "armor"),
+            (paramak.LayerType.SOLID, 5, "first wall"),
+            (paramak.LayerType.SOLID, 50, "breeder"),
+            (paramak.LayerType.SOLID, 20, "bss"),
+            (paramak.LayerType.SOLID, 15, "vacuum shield"),
+        ],
+        vertical_build=[
+            (paramak.LayerType.SOLID, 15),
+            (paramak.LayerType.SOLID, 20),
+            (paramak.LayerType.SOLID, 40),
+            (paramak.LayerType.SOLID, 5),
+            (paramak.LayerType.SOLID, 2),
+            (paramak.LayerType.GAP, 60),
+            (paramak.LayerType.PLASMA, 600),
+            (paramak.LayerType.GAP, 60),
+            (paramak.LayerType.SOLID, 2),
+            (paramak.LayerType.SOLID, 5),
+            (paramak.LayerType.SOLID, 40),
+            (paramak.LayerType.SOLID, 20),
+            (paramak.LayerType.SOLID, 15),
+        ],
+        triangularity=0.55,
+        rotation_angle=180,
+    ).add_divertor(
+        poloidal_start=250,
+        poloidal_extent=40,
+        layer_thickness=[2, 5, 25],
+        layer_names=["armor", "heatsink", "body"],
+        adjust_layer=True,
+        adjust_layer_with="outer",
+    )
+
+Tokamak with lower and upper parametric divertors
+-------------------------------------------------
+
+- ``add_divertor()`` returns a new :class:`~paramak.assemblies.assembly.Assembly` and can be chained to add multiple divertors (for example, a double-null lower and upper divertor).
+- When a blanket layer is split into multiple disconnected solids, its pieces are named ``<layer_name>_1``, ``<layer_name>_2``, and so on, ordered by position.
+- Repeating the same divertor ``layer_names`` across calls automatically appends numeric suffixes with a warning so assembly part names remain unique.
+
+.. cadquery::
+    :select: result
+    :width: 100%
+    :height: 600px
+
+    import paramak
+
+    result = (
+        paramak.tokamak(
+            radial_build=[
+                (paramak.LayerType.GAP, 10),
+                (paramak.LayerType.SOLID, 30, "central column"),
+                (paramak.LayerType.SOLID, 15),
+                (paramak.LayerType.SOLID, 20),
+                (paramak.LayerType.SOLID, 40),
+                (paramak.LayerType.SOLID, 5),
+                (paramak.LayerType.SOLID, 2),
+                (paramak.LayerType.GAP, 60),
+                (paramak.LayerType.PLASMA, 300),
+                (paramak.LayerType.GAP, 60),
+                (paramak.LayerType.SOLID, 2, "armor"),
+                (paramak.LayerType.SOLID, 5, "first wall"),
+                (paramak.LayerType.SOLID, 50, "breeder"),
+                (paramak.LayerType.SOLID, 20, "bss"),
+                (paramak.LayerType.SOLID, 15, "vacuum shield"),
+            ],
+            vertical_build=[
+                (paramak.LayerType.SOLID, 15),
+                (paramak.LayerType.SOLID, 20),
+                (paramak.LayerType.SOLID, 40),
+                (paramak.LayerType.SOLID, 5),
+                (paramak.LayerType.SOLID, 2),
+                (paramak.LayerType.GAP, 60),
+                (paramak.LayerType.PLASMA, 600),
+                (paramak.LayerType.GAP, 60),
+                (paramak.LayerType.SOLID, 2),
+                (paramak.LayerType.SOLID, 5),
+                (paramak.LayerType.SOLID, 40),
+                (paramak.LayerType.SOLID, 20),
+                (paramak.LayerType.SOLID, 15),
+            ],
+            triangularity=0.55,
+            rotation_angle=180,
+        )
+        .add_divertor(
+            poloidal_start=250,
+            poloidal_extent=40,
+            layer_thickness=[2, 5, 25],
+            layer_names=["armor", "heatsink", "body"],
+            adjust_layer=True,
+            adjust_layer_with="outer",
+        )
+        .add_divertor(
+            poloidal_start=70,
+            poloidal_extent=40,
+            layer_thickness=[2, 5, 25],
+            layer_names=["armor", "heatsink", "body"],
+            adjust_layer=True,
+            adjust_layer_with="outer",
+        )
+    )
+
 Tokamak with poloidal field coils
 ---------------------------------
 
