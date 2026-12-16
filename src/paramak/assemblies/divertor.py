@@ -40,6 +40,7 @@ ISLAND_PARAM_KEYS = {
 
 V_SHAPED_PARAM_KEYS = {
     "slot_depth",
+    "tilt_angle",
     "apex_position",
     "apex_width",
     "inner_shoulder_width",
@@ -519,14 +520,19 @@ def _rounded_open_wire(pts, corner_radius):
 
 def _offset_open_wire(wire, dist, outward_dir):
     """Offsets an open XZ wire outward (away from the plasma) by dist."""
+    probe = BRepOffsetAPI_MakeOffset(wire.wrapped, GeomAbs_Arc, True)
+    probe.Perform(0.05)
+    probe_wires = cq.Shape(probe.Shape()).Wires()
+    if probe_wires and (probe_wires[0].positionAt(0.0) - wire.positionAt(0.0)).dot(outward_dir) > 0:
+        sign = 1.0
+    else:
+        sign = -1.0
     off = BRepOffsetAPI_MakeOffset(wire.wrapped, GeomAbs_Arc, True)
-    off.Perform(dist)
-    candidate = cq.Wire(off.Shape())
-    if (candidate.positionAt(0.0) - wire.positionAt(0.0)).dot(outward_dir) > 0:
-        return candidate
-    off_neg = BRepOffsetAPI_MakeOffset(wire.wrapped, GeomAbs_Arc, True)
-    off_neg.Perform(-dist)
-    return cq.Wire(off_neg.Shape())
+    off.Perform(sign * dist)
+    wires = cq.Shape(off.Shape()).Wires()
+    if not wires:
+        raise ValueError("Failed to offset divertor contour wire outward.")
+    return wires[0]
 
 
 def _wire_strip_face(wire_a, wire_b):
@@ -592,6 +598,7 @@ def _resolve_v_shaped_params(shape_params, min_pfs, total_blanket_mid, liner_thi
     headroom = total_blanket_mid - liner_thickness
     default_depth = min(0.55 * headroom, 25.0) if headroom > 2.0 else max(0.5 * total_blanket_mid, 5.0)
     slot_depth = float(_get("slot_depth", default_depth))
+    tilt_angle = float(_get("tilt_angle", 0.0))
     apex_position = float(_get("apex_position", 0.5))
     apex_width = float(_get("apex_width", 0.0))
     inner_shoulder_width = float(_get("inner_shoulder_width", 0.15))
@@ -601,6 +608,9 @@ def _resolve_v_shaped_params(shape_params, min_pfs, total_blanket_mid, liner_thi
     corner_radius = float(_get("corner_radius", 2.0))
 
     validate_positive(slot_depth, "shape_params['slot_depth']")
+    validate_number(tilt_angle, "shape_params['tilt_angle']")
+    if not (-75.0 <= tilt_angle <= 75.0):
+        raise ValueError(f"shape_params['tilt_angle'] ({tilt_angle:g}) must be between -75 and 75 degrees.")
     validate_number(apex_position, "shape_params['apex_position']")
     if not (0.0 <= apex_position <= 1.0):
         raise ValueError(f"shape_params['apex_position'] ({apex_position:g}) must be between 0 and 1.")
@@ -638,6 +648,7 @@ def _resolve_v_shaped_params(shape_params, min_pfs, total_blanket_mid, liner_thi
 
     return {
         "slot_depth": slot_depth,
+        "tilt_angle": tilt_angle,
         "apex_position": apex_position,
         "apex_width": apex_width,
         "inner_shoulder_width": inner_shoulder_width,
@@ -646,6 +657,17 @@ def _resolve_v_shaped_params(shape_params, min_pfs, total_blanket_mid, liner_thi
         "outer_lip_height": outer_lip_height,
         "corner_radius": corner_radius,
     }
+
+
+def _sample_pfs_segment(s_start, s_end, theta_a, theta_b, pfs_offset_fn, major_radius, minor_radius, triangularity, elongation, max_step=0.08):
+    """Samples points cleanly along the curved PFS between normalized positions s_start and s_end."""
+    n = max(2, math.ceil(abs(s_end - s_start) / max_step) + 1)
+    s_vals = np.linspace(s_start, s_end, n)
+    thetas = theta_a + s_vals * (theta_b - theta_a)
+    rs, zs = offset_curve_coordinates(
+        major_radius, minor_radius, triangularity, elongation, 0.0, thetas, pfs_offset_fn(thetas)
+    )
+    return list(zip(rs.tolist(), zs.tolist()))
 
 
 def _build_v_shaped_profiles(
@@ -677,6 +699,7 @@ def _build_v_shaped_profiles(
 
     params = _resolve_v_shaped_params(shape_params, min_pfs, total_blanket_mid, liner_thickness)
     slot_depth = params["slot_depth"]
+    tilt_rad = math.radians(params["tilt_angle"])
     in_sh = params["inner_shoulder_width"]
     out_sh = params["outer_shoulder_width"]
     in_lip = params["inner_lip_height"]
@@ -686,53 +709,83 @@ def _build_v_shaped_profiles(
 
     mouth_start = in_sh
     mouth_end = 1.0 - out_sh
-    sloped_span = (mouth_end - mouth_start) - apex_w
-    s_apex_start = mouth_start + apex_pos * sloped_span
-    s_apex_end = s_apex_start + apex_w
-    theta_apex = theta_a + (s_apex_start + 0.5 * apex_w) * (theta_b - theta_a)
 
     if adjust_layer:
+        radial_guess = slot_depth * math.cos(tilt_rad)
         _, _, _, target_outer_fn, _ = _resolve_layer_offsets(
             pairs=pairs,
             theta_a=theta_a,
             theta_b=theta_b,
-            thicknesses=[liner_thickness, slot_depth],
+            thicknesses=[liner_thickness, radial_guess],
             adjust_layer=True,
             adjust_layer_with=adjust_layer_with,
         )
-        slot_depth = float(target_outer_fn(theta_apex) - pfs_offset_fn(theta_apex)) - liner_thickness
+        radial_target = float(target_outer_fn(theta_mid) - pfs_offset_fn(theta_mid)) - liner_thickness
+        slot_depth = radial_target / max(math.cos(tilt_rad), 0.25)
 
-    ctrl = [(-0.08, 0.0), (-0.04, 0.0), (0.0, 0.0)]
-    if in_sh > 1e-4:
-        if in_lip > 0:
-            ctrl.append((in_sh, -in_lip))
-        else:
-            ctrl.extend([(0.5 * in_sh, 0.0), (in_sh, 0.0)])
-    ctrl.append((s_apex_start, slot_depth))
-    if apex_w > 1e-4:
-        ctrl.append((s_apex_end, slot_depth))
-    if out_sh > 1e-4:
-        if out_lip > 0:
-            ctrl.append((1.0 - out_sh, -out_lip))
-        else:
-            ctrl.extend([(1.0 - out_sh, 0.0), (1.0 - 0.5 * out_sh, 0.0)])
-    ctrl.extend([(1.0, 0.0), (1.04, 0.0), (1.08, 0.0)])
+    def _eval_point(s_val, d_val):
+        th = np.array([theta_a + s_val * (theta_b - theta_a)])
+        r, z = offset_curve_coordinates(
+            major_radius, minor_radius, triangularity, elongation, 0.0, th, pfs_offset_fn(th) + d_val
+        )
+        return (float(r[0]), float(z[0]))
+
+    in_lip_base = max(0.0, mouth_start - min(0.08, 0.5 * in_sh)) if in_lip > 0 else mouth_start
+    out_lip_base = min(1.0, mouth_end + min(0.08, 0.5 * out_sh)) if out_lip > 0 else mouth_end
+
+    pts = _sample_pfs_segment(
+        -0.08, in_lip_base, theta_a, theta_b, pfs_offset_fn, major_radius, minor_radius, triangularity, elongation
+    )
+    p_in = _eval_point(mouth_start, -in_lip)
+    p_out = _eval_point(mouth_end, -out_lip)
+    if in_lip > 0 or in_sh <= 1e-4:
+        pts.append(p_in)
+
+    t_vec = np.array([p_out[0] - p_in[0], p_out[1] - p_in[1]])
+    mouth_len = float(np.linalg.norm(t_vec))
+    t_unit = t_vec / mouth_len
+
+    s_mid = 0.5 * (mouth_start + mouth_end)
+    m0 = _eval_point(s_mid, 0.0)
+    m1 = _eval_point(s_mid, 5.0)
+    n_pfs = np.array([m1[0] - m0[0], m1[1] - m0[1]])
+    n_unit = np.array([t_unit[1], -t_unit[0]])
+    if float(np.dot(n_unit, n_pfs)) < 0:
+        n_unit = -n_unit
+
+    floor_width = (apex_w / max(mouth_end - mouth_start, 0.05)) * mouth_len
+    floor_half = 0.5 * min(floor_width, 0.9 * mouth_len)
+    base_center = np.array(p_in) + (floor_half + apex_pos * max(mouth_len - 2.0 * floor_half, 0.0)) * t_unit
+    leg_dir = math.cos(tilt_rad) * n_unit + math.sin(tilt_rad) * t_unit
+    apex_center = base_center + slot_depth * leg_dir
+
+    if floor_half > 1e-4:
+        pts.append((float(apex_center[0] - floor_half * t_unit[0]), float(apex_center[1] - floor_half * t_unit[1])))
+        pts.append((float(apex_center[0] + floor_half * t_unit[0]), float(apex_center[1] + floor_half * t_unit[1])))
+    else:
+        pts.append((float(apex_center[0]), float(apex_center[1])))
+
+    if out_lip > 0 or out_sh <= 1e-4:
+        pts.append(p_out)
+    pts.extend(
+        _sample_pfs_segment(
+            out_lip_base, 1.08, theta_a, theta_b, pfs_offset_fn, major_radius, minor_radius, triangularity, elongation
+        )
+    )
+
+    w_0 = _rounded_open_wire(pts, params["corner_radius"])
+    r0, z0 = _eval_point(0.0, 0.0)
+    r1, z1 = _eval_point(0.0, 5.0)
+    outward_dir = cq.Vector(r1 - r0, 0, z1 - z0).normalized()
 
     max_inward = max(in_lip, out_lip)
     inward_margin = max_inward + 0.5 * (min_pfs - max_inward)
-
-    w_0, outward_dir, w_in, plasma_cut = _build_pfs_contour(
-        ctrl=ctrl,
-        theta_a=theta_a,
-        theta_b=theta_b,
-        pfs_offset_fn=pfs_offset_fn,
-        inward_margin=inward_margin,
-        corner_radius=params["corner_radius"],
-        major_radius=major_radius,
-        minor_radius=minor_radius,
-        triangularity=triangularity,
-        elongation=elongation,
+    in_thetas = theta_a + np.linspace(-0.08, 1.08, 30) * (theta_b - theta_a)
+    in_r, in_z = offset_curve_coordinates(
+        major_radius, minor_radius, triangularity, elongation, 0.0, in_thetas, pfs_offset_fn(in_thetas) - inward_margin - 5.0
     )
+    w_in = _rounded_open_wire(list(zip(in_r.tolist(), in_z.tolist())), 0.0)
+    plasma_cut = _wire_strip_face(w_in, w_0)
 
     cumulative = []
     running = 0.0
@@ -777,8 +830,10 @@ def _build_v_shaped_profiles(
 
     cutter_faces = sector_band.intersect(_wire_strip_face(w_in, wires[-1])).Faces()
     liner_band = _wire_strip_face(w_0, wires[-1])
-    inward_protrusion_faces = sector_band.intersect(liner_band).cut(pfs_outward_band).Faces()
-    pumping_throats_faces = pfs_outward_band.intersect(plasma_cut).Faces()
+    inward_protrusion_faces = [
+        f for f in sector_band.intersect(liner_band).cut(pfs_outward_band).Faces() if f.Area() > 1e-4
+    ]
+    pumping_throats_faces = [f for f in pfs_outward_band.intersect(plasma_cut).Faces() if f.Area() > 1e-4]
     return divertor_profiles, cutter_faces, inward_protrusion_faces, pumping_throats_faces
 
 
@@ -1152,7 +1207,7 @@ def add_divertor_to_assembly(
                 or part_box_2d.zmax < cutter_box_2d.zmin - 1e-6
                 or cutter_box_2d.zmax < part_box_2d.zmin - 1e-6
             ):
-                remaining_2d = part_comp_2d.cut(cutter_comp_2d).Faces()
+                remaining_2d = [f for f in part_comp_2d.cut(cutter_comp_2d).Faces() if f.Area() > 1e-4]
                 entry_keys = []
                 for face_idx, face in enumerate(remaining_2d):
                     key = f"__part2d_{part_idx}_{face_idx}"
@@ -1173,7 +1228,7 @@ def add_divertor_to_assembly(
             vac_comp = vac_comp.fuse(cq.Compound.makeCompound(pumping_throats_faces))
         if inward_protrusion_faces:
             vac_comp = vac_comp.cut(cq.Compound.makeCompound(inward_protrusion_faces))
-        new_vacuum_2d = vac_comp.clean().Faces()
+        new_vacuum_2d = [f for f in vac_comp.clean().Faces() if f.Area() > 1e-4]
         if full_toroidal and plasma_2d is not None:
             to_revolve["plasma"] = [plasma_2d]
         to_revolve[VACUUM_NAME] = new_vacuum_2d

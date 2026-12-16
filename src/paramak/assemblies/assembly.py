@@ -203,8 +203,8 @@ class Assembly(cq.Assembly):
                 ``throat_depth``, ``throat_width``, ``inner_throat_width``,
                 ``outer_throat_width``, ``inner_target_height``,
                 ``outer_target_height``, and ``corner_radius``.
-                For ``shape="v-shaped"``: ``slot_depth``, ``apex_position``,
-                ``apex_width``, ``inner_shoulder_width``,
+                For ``shape="v-shaped"``: ``slot_depth``, ``tilt_angle``,
+                ``apex_position``, ``apex_width``, ``inner_shoulder_width``,
                 ``outer_shoulder_width``, ``inner_lip_height``,
                 ``outer_lip_height``, and ``corner_radius``.
         """

@@ -735,6 +735,32 @@ def test_v_shaped_divertor_double_null():
     assert _total_non_plasma_volume(res) == pytest.approx(_total_non_plasma_volume(base), rel=1e-4)
 
 
+def test_v_shaped_divertor_tilted_long_leg():
+    base = _named_blanket_tokamak(rotation_angle=90)
+    res = base.add_divertor(
+        poloidal_start=252,
+        poloidal_extent=58,
+        layer_thickness=[2, 5],
+        layer_names=["div_armor", "div_heatsink"],
+        shape="v-shaped",
+        shape_params={
+            "slot_depth": 32.0,
+            "tilt_angle": 48.0,
+            "apex_width": 0.10,
+            "inner_shoulder_width": 0.14,
+            "outer_shoulder_width": 0.58,
+            "inner_lip_height": 4.0,
+            "outer_lip_height": 4.0,
+            "corner_radius": 2.0,
+        },
+    )
+    solid_count = sum(len(obj.moved(loc).Solids()) for obj, _, loc, _ in res)
+    shape, origins = imprint(res)
+    assert len(shape.Solids()) == solid_count
+    assert [orig for orig in origins.values() if len(orig) > 1] == []
+    assert _total_non_plasma_volume(res) == pytest.approx(_total_non_plasma_volume(base), rel=1e-4)
+
+
 @pytest.mark.parametrize("toroidal_full_extent", [True, False])
 def test_v_shaped_divertor_imprints_without_overlaps(toroidal_full_extent):
     from collections import defaultdict
@@ -777,6 +803,9 @@ def test_v_shaped_shape_validation():
 
     with pytest.raises(ValueError, match="apex_position"):
         base.add_divertor(250, 40, [2, 5], ["a", "h"], shape="v-shaped", shape_params={"apex_position": 1.2})
+
+    with pytest.raises(ValueError, match="tilt_angle"):
+        base.add_divertor(250, 40, [2, 5], ["a", "h"], shape="v-shaped", shape_params={"tilt_angle": 85.0})
 
     with pytest.raises(ValueError, match="less than 0.96"):
         base.add_divertor(
