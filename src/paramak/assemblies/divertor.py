@@ -31,6 +31,8 @@ ISLAND_PARAM_KEYS = {
     "dome_width",
     "throat_depth",
     "throat_width",
+    "inner_throat_width",
+    "outer_throat_width",
     "inner_target_height",
     "outer_target_height",
     "corner_radius",
@@ -389,6 +391,8 @@ def _resolve_island_params(shape_params, min_pfs, min_total_depth, thicknesses):
     dome_height = float(_get("dome_height", min(0.35 * min_pfs, 20.0)))
     dome_width = float(_get("dome_width", 0.32))
     throat_width = float(_get("throat_width", 0.20))
+    inner_throat_width = float(_get("inner_throat_width", throat_width))
+    outer_throat_width = float(_get("outer_throat_width", throat_width))
     throat_depth = float(_get("throat_depth", min(0.35 * available_cassette, 15.0)))
     inner_target_height = float(_get("inner_target_height", 0.0))
     outer_target_height = float(_get("outer_target_height", 0.0))
@@ -403,19 +407,26 @@ def _resolve_island_params(shape_params, min_pfs, min_total_depth, thicknesses):
     ):
         validate_non_negative(val, f"shape_params[{key!r}]")
 
-    for key, val in (("dome_width", dome_width), ("throat_width", throat_width)):
+    for key, val in (
+        ("dome_width", dome_width),
+        ("throat_width", throat_width),
+        ("inner_throat_width", inner_throat_width),
+        ("outer_throat_width", outer_throat_width),
+    ):
         validate_positive(val, f"shape_params[{key!r}]")
 
-    if dome_width + 2.0 * throat_width >= 0.98:
+    total_span_frac = dome_width + inner_throat_width + outer_throat_width
+    if total_span_frac >= 0.98:
         raise ValueError(
-            f"shape_params['dome_width'] + 2 * shape_params['throat_width'] "
-            f"({dome_width + 2 * throat_width:g}) must be less than 0.98."
+            f"shape_params['dome_width'] + inner_throat_width + outer_throat_width "
+            f"({total_span_frac:g}) must be less than 0.98."
         )
 
-    margin_s = 0.5 * (1.0 - dome_width - 2.0 * throat_width)
+    margin_s = 0.5 * (1.0 - total_span_frac)
     if (inner_target_height > 0 or outer_target_height > 0) and margin_s < 0.04:
         raise ValueError(
-            "Not enough shoulder width (1 - dome_width - 2 * throat_width) for raised target heights."
+            "Not enough shoulder width (1 - dome_width - inner_throat_width - outer_throat_width) "
+            "for raised target heights."
         )
 
     for key, val in (
@@ -439,6 +450,8 @@ def _resolve_island_params(shape_params, min_pfs, min_total_depth, thicknesses):
         "dome_width": dome_width,
         "throat_depth": throat_depth,
         "throat_width": throat_width,
+        "inner_throat_width": inner_throat_width,
+        "outer_throat_width": outer_throat_width,
         "inner_target_height": inner_target_height,
         "outer_target_height": outer_target_height,
         "corner_radius": corner_radius,
@@ -543,20 +556,22 @@ def _build_island_profiles(
     dome_h = params["dome_height"]
     dome_w = params["dome_width"]
     throat_d = params["throat_depth"]
-    throat_w = params["throat_width"]
+    in_throat_w = params["inner_throat_width"]
+    out_throat_w = params["outer_throat_width"]
     in_h = params["inner_target_height"]
     out_h = params["outer_target_height"]
-    margin_s = 0.5 * (1.0 - dome_w - 2.0 * throat_w)
+    margin_s = 0.5 * (1.0 - dome_w - in_throat_w - out_throat_w)
+    dome_center_s = margin_s + in_throat_w + 0.5 * dome_w
 
     ctrl = [(-0.08, 0.0), (0.0, 0.0)]
     if in_h > 0:
         ctrl.append((margin_s, -in_h))
     elif margin_s > 1e-4:
         ctrl.append((margin_s, 0.0))
-    ctrl.append((margin_s + 0.5 * throat_w, throat_d))
-    ctrl.append((0.5 - 0.25 * dome_w, -dome_h))
-    ctrl.append((0.5 + 0.25 * dome_w, -dome_h))
-    ctrl.append((1.0 - margin_s - 0.5 * throat_w, throat_d))
+    ctrl.append((margin_s + 0.5 * in_throat_w, throat_d))
+    ctrl.append((dome_center_s - 0.25 * dome_w, -dome_h))
+    ctrl.append((dome_center_s + 0.25 * dome_w, -dome_h))
+    ctrl.append((1.0 - margin_s - 0.5 * out_throat_w, throat_d))
     if out_h > 0:
         ctrl.append((1.0 - margin_s, -out_h))
     elif margin_s > 1e-4:

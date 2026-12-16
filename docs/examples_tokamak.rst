@@ -313,7 +313,8 @@ Tokamak with island divertor
   - ``dome_height`` (cm): inward protrusion of the central dome peak toward the plasma (clamped clear of ``plasma``).
   - ``dome_width`` (0–1): fraction of the poloidal span occupied by the central dome.
   - ``throat_depth`` (cm): outward depth of the inner and outer pumping pockets into the cassette.
-  - ``throat_width`` (0–0.5): fraction of the poloidal span occupied by each pumping throat.
+  - ``throat_width``: default fraction of the poloidal span occupied by each pumping throat (default ``0.20``).
+  - ``inner_throat_width``, ``outer_throat_width``: optional separate fractions of the poloidal span for the inner and outer pumping throats (each defaults to ``throat_width``). Must satisfy ``dome_width + inner_throat_width + outer_throat_width < 0.98`` (so ``throat_width`` alone is below ``0.49``).
   - ``inner_target_height``, ``outer_target_height`` (cm): optional inward height of the inner and outer target shoulders (default ``0.0``).
   - ``corner_radius`` (cm): fillet radius at W-profile corners (default ``3.0``; set ``0.0`` for sharp polygonal corners).
 
@@ -371,7 +372,8 @@ Tokamak with island divertor
             "dome_height": 16.0,
             "dome_width": 0.34,
             "throat_depth": 34.0,
-            "throat_width": 0.22,
+            "inner_throat_width": 0.14,
+            "outer_throat_width": 0.30,
             "inner_target_height": 0.0,
             "outer_target_height": 0.0,
             "corner_radius": 2.0,

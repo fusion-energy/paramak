@@ -191,7 +191,8 @@ class Assembly(cq.Assembly):
                 and central dome).
             shape_params: optional dictionary of geometry parameters for
                 ``shape="island"``: ``dome_height``, ``dome_width``,
-                ``throat_depth``, ``throat_width``, ``inner_target_height``,
+                ``throat_depth``, ``throat_width``, ``inner_throat_width``,
+                ``outer_throat_width``, ``inner_target_height``,
                 ``outer_target_height``, and ``corner_radius``.
         """
         return add_divertor_to_assembly(

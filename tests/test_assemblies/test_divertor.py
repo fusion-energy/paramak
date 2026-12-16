@@ -622,3 +622,36 @@ def test_island_shape_validation():
         base.add_divertor(
             250, 40, [2, 5, 15], ["a", "h", "b"], shape="island", shape_params={"dome_width": 0.6, "throat_width": 0.25}
         )
+
+    with pytest.raises(ValueError, match="less than 0.98"):
+        base.add_divertor(
+            250,
+            40,
+            [2, 5, 15],
+            ["a", "h", "b"],
+            shape="island",
+            shape_params={"dome_width": 0.5, "inner_throat_width": 0.3, "outer_throat_width": 0.2},
+        )
+
+
+def test_island_asymmetric_throat_widths():
+    base = _named_blanket_tokamak(rotation_angle=90)
+    res = base.add_divertor(
+        poloidal_start=250,
+        poloidal_extent=40,
+        layer_thickness=[2, 5, 15],
+        layer_names=["div_armor", "div_heatsink", "div_body"],
+        adjust_layer=True,
+        shape="island",
+        shape_params={
+            "dome_height": 16.0,
+            "dome_width": 0.30,
+            "throat_depth": 12.0,
+            "inner_throat_width": 0.14,
+            "outer_throat_width": 0.28,
+            "corner_radius": 2.0,
+        },
+    )
+    assert _total_non_plasma_volume(res) == pytest.approx(_total_non_plasma_volume(base), rel=1e-4)
+    for obj, *_ in res:
+        assert obj.isValid()
