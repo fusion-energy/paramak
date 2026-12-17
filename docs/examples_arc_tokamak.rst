@@ -135,8 +135,8 @@ ARC Tokamak from plasma with PF and TF coils
 
     tf_coils = paramak.toroidal_field_coil_princeton_d(
         r1=155,
-        r2=855,
-        thickness=50,
+        r2=800,
+        thickness=80,
         distance=32,
         rotation_angle=rotation_angle,
         azimuthal_placement_angles=[0, 20, 40, 60, 80, 100, 120, 140, 160, 180],
