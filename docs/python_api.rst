@@ -11,6 +11,8 @@ Assemblies
 .. autofunction:: tokamak_from_plasma
 .. autofunction:: spherical_tokamak
 .. autofunction:: spherical_tokamak_from_plasma
+.. autoclass:: paramak.assemblies.assembly.Assembly
+   :members: add_divertor, names, rename, split_solids
 
 Reactors from papers
 --------------------

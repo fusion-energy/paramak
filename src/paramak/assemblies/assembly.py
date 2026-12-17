@@ -1,11 +1,16 @@
 # Creates an assembly class that inherits from cadquery's assembly class
 # and adds a few convenience methods names(), rename() and split_solids()
 
+from __future__ import annotations
+
 import math
 import re
 import warnings
+from typing import Sequence
 
 import cadquery as cq
+
+from .divertor import add_divertor_to_assembly
 
 
 class Assembly(cq.Assembly):
@@ -15,6 +20,7 @@ class Assembly(cq.Assembly):
     triangularity = None
     major_radius = None
     minor_radius = None
+    _tokamak_build = None
 
     def _copy_metadata(self, target):
         """Copies tokamak geometry metadata to another Assembly instance."""
@@ -22,6 +28,40 @@ class Assembly(cq.Assembly):
         target.triangularity = self.triangularity
         target.major_radius = self.major_radius
         target.minor_radius = self.minor_radius
+        if self._tokamak_build is not None:
+            copied = dict(self._tokamak_build)
+            for key in ("center_column_names", "protected_names", "divertor_names"):
+                copied[key] = set(copied.get(key, set()))
+            copied["part_pair_indices"] = dict(copied.get("part_pair_indices", {}))
+            copied["part_2d"] = {k: list(v) for k, v in copied.get("part_2d", {}).items()}
+            copied["vacuum_2d"] = list(copied.get("vacuum_2d", []))
+            copied["plasma_2d"] = copied.get("plasma_2d")
+            copied["extra_cut_shapes"] = list(copied.get("extra_cut_shapes", []))
+            target._tokamak_build = copied
+
+    def _remap_tokamak_build(self, name_groups):
+        """Updates tracked part names in _tokamak_build after rename() or split_solids()."""
+        if self._tokamak_build is None:
+            return
+        build = self._tokamak_build
+        for key in ("center_column_names", "protected_names", "divertor_names"):
+            updated = set()
+            for name in build.get(key, set()):
+                updated.update(name_groups.get(name, [name]))
+            build[key] = updated
+
+        updated_indices = {}
+        for name, pair_index in build.get("part_pair_indices", {}).items():
+            for mapped_name in name_groups.get(name, [name]):
+                updated_indices[mapped_name] = pair_index
+        build["part_pair_indices"] = updated_indices
+
+        updated_2d = {}
+        for name, faces in build.get("part_2d", {}).items():
+            mapped = name_groups.get(name, [name])
+            if len(mapped) == 1:
+                updated_2d[mapped[0]] = faces
+        build["part_2d"] = updated_2d
 
     def names(self):
         names = []
@@ -82,6 +122,7 @@ class Assembly(cq.Assembly):
             new_assembly.add(obj, name=remap.get(leaf, leaf), color=color, loc=loc)
 
         self._copy_metadata(new_assembly)
+        new_assembly._remap_tokamak_build({old_name: [new_name] for old_name, new_name in remap.items()})
         return new_assembly
 
     def split_solids(self):
@@ -98,14 +139,86 @@ class Assembly(cq.Assembly):
           'add_extra_cut_shape_1_1' through 'add_extra_cut_shape_1_16'
         """
         new_assembly = Assembly()
+        name_groups = {}
 
         for part in self:
             obj, full_path, loc, color = part
             leaf_name = full_path.split('/')[-1]
+            before_names = set(new_assembly.objects)
             new_assembly._add_split_solids(obj, leaf_name, color, loc)
+            name_groups[leaf_name] = list(set(new_assembly.objects) - before_names)
 
         self._copy_metadata(new_assembly)
+        new_assembly._remap_tokamak_build(name_groups)
         return new_assembly
+
+    def add_divertor(
+        self,
+        poloidal_start: float,
+        poloidal_extent: float,
+        layer_thickness: Sequence[float],
+        layer_names: Sequence[str] | None = None,
+        rotate_clockwise: bool = False,
+        adjust_layer: bool = False,
+        adjust_layer_with: str = "outer",
+        toroidal_start: float | None = None,
+        toroidal_extent: float | None = None,
+        toroidal_full_extent: bool = True,
+        colors: dict | None = None,
+        shape: str = "conformal",
+        shape_params: dict | None = None,
+    ) -> Assembly:
+        """Returns a new Assembly with a parametric multi-layer divertor replacing
+        the overlapping blanket volume.
+
+        Args:
+            poloidal_start: starting poloidal angle in degrees (measured
+                counter-clockwise from the outboard midplane).
+            poloidal_extent: angular extent in degrees from ``poloidal_start``.
+            layer_thickness: thicknesses of the divertor layers ordered from
+                the plasma-facing surface outwards along the plasma normal.
+            layer_names: optional names for each divertor layer (same length as
+                ``layer_thickness``). Defaults to ``divertor_layer_1``, ...
+                Colliding names across repeated calls are auto-suffixed with a warning.
+            rotate_clockwise: if False (default), extends counter-clockwise from
+                ``poloidal_start``; if True, extends clockwise.
+            adjust_layer: if True, adjusts the outermost divertor layer's outer
+                surface to snap to a blanket layer boundary. Defaults to False.
+            adjust_layer_with: ``"outer"`` (default) or ``"inner"`` surface of
+                the blanket layer (or adjacent solid layers across a gap) when
+                ``adjust_layer=True``.
+            toroidal_start: toroidal starting angle in degrees relative to
+                ``rotation_start_angle``. Required when ``toroidal_full_extent=False``.
+            toroidal_extent: toroidal angular extent in degrees. Required when
+                ``toroidal_full_extent=False``.
+            toroidal_full_extent: if True (default), spans the full reactor
+                ``rotation_angle`` and ignores ``toroidal_start`` / ``toroidal_extent``.
+            colors: optional color mapping keyed by divertor layer name.
+            shape: divertor cross-section profile shape, ``"conformal"`` (default)
+                or ``"island"`` (W-shaped cassette with targets, pumping throats,
+                and central dome).
+            shape_params: optional dictionary of geometry parameters for
+                ``shape="island"``: ``dome_height``, ``dome_width``,
+                ``throat_depth``, ``throat_width``, ``inner_throat_width``,
+                ``outer_throat_width``, ``inner_target_height``,
+                ``outer_target_height``, and ``corner_radius``.
+        """
+        return add_divertor_to_assembly(
+            self,
+            poloidal_start=poloidal_start,
+            poloidal_extent=poloidal_extent,
+            layer_thickness=layer_thickness,
+            layer_names=layer_names,
+            rotate_clockwise=rotate_clockwise,
+            adjust_layer=adjust_layer,
+            adjust_layer_with=adjust_layer_with,
+            toroidal_start=toroidal_start,
+            toroidal_extent=toroidal_extent,
+            toroidal_full_extent=toroidal_full_extent,
+            colors=colors,
+            shape=shape,
+            shape_params=shape_params,
+        )
 
     def _add_split_solids(self, obj, name, color=None, loc=None, number_by_position=False):
         """Adds an object directly if it has at most one solid, or adds each

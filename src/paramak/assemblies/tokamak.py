@@ -620,7 +620,7 @@ def tokamak(
         for pair in get_layer_pairs(radial_build, vertical_build, len(column_profiles))
         if pair["type"] == LayerType.SOLID
     )
-    vacuum = vacuum_profile(
+    vacuum_2d = vacuum_profile(
         [plasma_profile], layer_profile(first_wall, minor_radius, major_radius, triangularity, elongation)
     )
 
@@ -629,7 +629,7 @@ def tokamak(
     # centre column, the blanket layers from the plasma outwards, the plasma
     # and the vacuum
     profiles = (
-        [faces for _, faces in column_profiles] + [faces for _, faces, _ in layer_profiles] + [[plasma_profile], vacuum]
+        [faces for _, faces in column_profiles] + [faces for _, faces, _ in layer_profiles] + [[plasma_profile], vacuum_2d]
     )
     solids = revolve_cross_section(dict(enumerate(profiles)), rotation_angle)
     inner_radial_build = [named_part(solids[index], name) for index, (name, _) in enumerate(column_profiles)]
@@ -698,9 +698,18 @@ def tokamak(
             my_assembly.add(reactor_entry_intersection, name=name, color=cq.Color(*resolve_assembly_color(name, None, colors)))
 
     # cut the core layers with any extra shapes (a no-op when there are none)
+    pairs = get_layer_pairs(radial_build, vertical_build, len(column_profiles))
+    layer_name_to_pair_index = {pair["name"]: index for index, pair in enumerate(pairs) if pair["type"] == LayerType.SOLID}
+    column_name_set = {name for name, _ in column_profiles}
+    center_column_names = set()
+    protected_names = set(cut_names) | set(intersect_names) | {"plasma", VACUUM_NAME}
+    part_pair_indices = {}
+    part_2d = {}
+    track_2d = not extra_cut_shapes and not extra_intersect_shapes and toroidal_build is None
+
     cutters = extra_cut_shapes + extra_intersect_shapes
     radial_layer_names = []
-    for entry, name in zip(inner_radial_build + blanket_layers, layer_names):
+    for index, (entry, name) in enumerate(zip(inner_radial_build + blanket_layers, layer_names)):
         # pieces of a segmented layer share the color of the layer they came from
         radial_layer_name = getattr(entry, "layer_name", name)
         if radial_layer_name not in radial_layer_names:
@@ -710,7 +719,19 @@ def tokamak(
         )
         for cutter in cutters:
             entry = entry.cut(cutter)
+        existing_names = set(my_assembly.objects)
         my_assembly._add_split_solids(entry, name=name, color=cq.Color(*color), number_by_position=True)
+        added_names = set(my_assembly.objects) - existing_names
+        if name in column_name_set:
+            center_column_names.update(added_names)
+            protected_names.update(added_names)
+        else:
+            pair_index = layer_name_to_pair_index[radial_layer_name]
+            for added_name in added_names:
+                part_pair_indices[added_name] = pair_index
+            if track_2d and len(added_names) == 1:
+                blanket_index = index - len(inner_radial_build)
+                part_2d[next(iter(added_names))] = list(layer_profiles[blanket_index][1])
 
     my_assembly.add(plasma, name="plasma", color=cq.Color(*resolve_assembly_color("plasma", None, colors)))
     # the extra cut shapes are added whole and can reach into the vacuum, the
@@ -723,5 +744,25 @@ def tokamak(
     my_assembly.triangularity = triangularity
     my_assembly.major_radius = major_radius
     my_assembly.minor_radius = minor_radius
+    my_assembly._tokamak_build = {
+        "reactor_type": "tokamak",
+        "radial_build": list(radial_build),
+        "vertical_build": list(vertical_build),
+        "triangularity": triangularity,
+        "elongation": elongation,
+        "major_radius": major_radius,
+        "minor_radius": minor_radius,
+        "rotation_angle": rotation_angle,
+        "rotation_start_angle": rotation_start_angle,
+        "layer_count": len(column_profiles),
+        "center_column_names": center_column_names,
+        "protected_names": protected_names,
+        "divertor_names": set(),
+        "part_pair_indices": part_pair_indices,
+        "part_2d": part_2d,
+        "vacuum_2d": list(vacuum_2d),
+        "plasma_2d": plasma_profile,
+        "extra_cut_shapes": list(extra_cut_shapes),
+    }
 
     return my_assembly
