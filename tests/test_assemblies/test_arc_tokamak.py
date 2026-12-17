@@ -247,6 +247,33 @@ def test_arc_tokamak_metadata_and_rotation_start_angle():
     assert bbox.ymin > 0
 
 
+def test_arc_tokamak_full_360_with_fillets_and_neutron_shield():
+    reactor = paramak.arc_tokamak_from_plasma(
+        radial_build=[
+            (L.GAP, 85),
+            (L.SOLID, 60, "central_column"),
+            (L.GAP, 185),
+            (L.SOLID, 3),
+            (L.SOLID, 2),
+            (L.GAP, 15),
+            (L.PLASMA, 240),
+            (L.GAP, 15),
+            (L.SOLID, 2, "first_wall"),
+            (L.SOLID, 3, "outer_vessel"),
+        ],
+        rotation_angle=360,
+        blanket_name="flibe_blanket",
+        tank_params={"inboard_thickness": 80.0, "neutron_shield_thickness": 60.0, "corner_radius": 10.0},
+        tank_layers=[(L.SOLID, 2, "tank_wall"), (L.SOLID, 8, "outer_shield")],
+    )
+    for obj, *_ in reactor:
+        assert obj.isValid()
+    solid_count = sum(len(obj.moved(loc).Solids()) for obj, _, loc, _ in reactor)
+    shape, origins = imprint(reactor)
+    assert len(shape.Solids()) == solid_count
+    assert [orig for orig in origins.values() if len(orig) > 1] == []
+
+
 def test_arc_tokamak_validation():
     rb = _base_arc_radial_build()
     vb = _base_arc_vertical_build()
@@ -267,6 +294,14 @@ def test_arc_tokamak_validation():
             tank_params={
                 "tank_points": [(350, -100), (350, 100), (500, 100), (500, -100)],
             },
+        )
+
+    with pytest.raises(ValueError, match="R <= 0"):
+        paramak.arc_tokamak(
+            rb,
+            vb,
+            tank_params={"inboard_thickness": 315.0},
+            tank_layers=[(L.SOLID, 20, "tank_wall")],
         )
 
     with pytest.raises(ValueError, match="centre column"):

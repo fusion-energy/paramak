@@ -188,8 +188,15 @@ def validate_number_safe(val, name):
 
 def _rounded_closed_face(pts, corner_radius):
     """Builds an oriented XZ Face from a closed sequence of (R, Z) points with optional arc fillets."""
-    if len(pts) > 1 and math.hypot(pts[0][0] - pts[-1][0], pts[0][1] - pts[-1][1]) < 1e-6:
-        pts = pts[:-1]
+    dedup = []
+    for pt in pts:
+        if not dedup or math.hypot(pt[0] - dedup[-1][0], pt[1] - dedup[-1][1]) >= 1e-6:
+            dedup.append(pt)
+    if len(dedup) > 1 and math.hypot(dedup[0][0] - dedup[-1][0], dedup[0][1] - dedup[-1][1]) < 1e-6:
+        dedup = dedup[:-1]
+    if len(dedup) < 3:
+        raise ValueError("Tank perimeter must contain at least 3 distinct (R, Z) points.")
+    pts = dedup
 
     if corner_radius <= 0:
         face = profile_face([(r, z, "straight") for r, z in [*pts, pts[0]]])
@@ -380,8 +387,9 @@ def _build_inboard_neutron_shield(
 
     if inboard_ref is not None:
         inboard_chain = inboard_ref["inboard_chain"]
-        inboard_clear = params["inboard_thickness"] - shield_t
-        flibe_gap = max(2.0, min(15.0, 0.5 * inboard_clear)) if inboard_clear > 4.0 else 2.0
+        inboard_clear = max(0.0, params["inboard_thickness"] - shield_t)
+        min_gap = min(2.0, 0.25 * params["inboard_thickness"])
+        flibe_gap = max(min_gap, min(15.0, 0.5 * inboard_clear))
     else:
         r_limit = min(tb.xmin + shield_t, cb.xmin - 1.0)
         if r_limit <= tb.xmin + 1e-3:
@@ -694,6 +702,12 @@ def arc_tokamak(
             tank_layer_profiles.append((layer_name, shell_faces, layer_name))
         cumulative_outer = next_dist
         prev_outer_face = next_face
+
+    if prev_outer_face.BoundingBox().xmin <= 0.0:
+        raise ValueError(
+            "The ARC tank or outer tank layers reach R <= 0; "
+            "reduce inboard_thickness or outer tank_layers thicknesses, or adjust tank_params['tank_points']."
+        )
 
     # Extend central column cylinders to span the full outer tank height and guard against overlaps
     if column_profiles:
