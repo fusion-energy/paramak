@@ -457,7 +457,41 @@ def arc_tokamak_from_plasma(
     colors: dict | None = None,
     rotation_start_angle: float = 0.0,
 ) -> Assembly:
-    """Creates an ARC-type immersion-blanket tokamak from an inner radial build and plasma parameters."""
+    """Creates an ARC-type immersion-blanket tokamak from an inner radial build and plasma parameters.
+
+    The vertical thickness of each plasma-surrounding layer is derived
+    automatically from ``radial_build`` and ``elongation`` (matching
+    :func:`tokamak_from_plasma`), while the outer bulk blanket tank and tank
+    shells follow :func:`arc_tokamak`.
+
+    Args:
+        radial_build: sequence of ``(LayerType, thickness[, name])`` entries
+            defining center column cylinders (extra inboard layers before the
+            matching vessel shells) and conformal inner layers around the plasma.
+        elongation: plasma vertical elongation. Defaults to ``2.0``.
+        triangularity: plasma triangularity. Defaults to ``0.55``.
+        rotation_angle: toroidal sector angle in degrees (``-360`` to ``360``).
+            Defaults to ``180.0``.
+        blanket_name: name assigned to the bulk liquid immersion blanket part.
+            Defaults to ``"blanket"``.
+        tank_layers: optional sequence of ``(LayerType.SOLID | LayerType.GAP,
+            thickness[, name])`` tuples extruded outward around the stepped
+            blanket tank perimeter. Defaults to ``((LayerType.SOLID, 2.0, "tank_wall"),)``.
+        tank_params: optional dict controlling the stepped D-tank perimeter,
+            corner fillets, and optional tapered inboard neutron shield (see
+            :func:`arc_tokamak` for all keys).
+        extra_cut_shapes: optional sequence of CadQuery workplanes included in
+            the assembly and cut from intersecting core layers and vacuum.
+        extra_intersect_shapes: optional sequence of CadQuery workplanes
+            intersected with the core layers and cut from the layers.
+        colors: optional dict mapping part or layer names to RGB(A) color tuples.
+        rotation_start_angle: starting toroidal angle in degrees. Defaults to ``0.0``.
+
+    Returns:
+        A :class:`paramak.assemblies.assembly.Assembly` containing the plasma,
+        vacuum, inner conformal layers, bulk liquid blanket, optional neutron
+        shield, outer tank layers, and any centre-column or extra shapes.
+    """
     validate_plasma_radial_build(radial_build, "radial_build")
     validate_build_lengths(radial_build, radial_build, "arc_tokamak_from_plasma()")
     vertical_build = vertical_build_from_radial_build(radial_build, elongation)
@@ -494,7 +528,61 @@ def arc_tokamak(
 ) -> Assembly:
     """Creates an ARC-type tokamak assembly with conformal inner vessel layers,
     a bulk liquid immersion blanket inside a stepped D-tank perimeter, and
-    multi-layer outer tank shells."""
+    multi-layer outer tank shells.
+
+    Args:
+        radial_build: sequence of ``(LayerType, thickness[, name])`` tuples
+            defining optional inboard cylinders, plasma gap, plasma radial
+            diameter, and conformal inner layers (e.g. first wall, vacuum
+            vessel, coolant channel).
+        vertical_build: sequence of ``(LayerType, thickness[, name])`` tuples
+            for the lower layers, plasma vertical height, and upper layers.
+        triangularity: plasma triangularity. Defaults to ``0.55``.
+        rotation_angle: toroidal sector angle in degrees (``-360`` to ``360``).
+            Defaults to ``180.0``.
+        blanket_name: name of the bulk liquid immersion blanket volume filling
+            the region between the outer conformal layer and the stepped tank.
+            Defaults to ``"blanket"``.
+        tank_layers: sequence of ``(LayerType.SOLID | LayerType.GAP, thickness[,
+            name])`` tuples defining outer structural/shielding shells around
+            the tank perimeter, or ``None`` / ``[]`` for no outer shells.
+            Defaults to ``((LayerType.SOLID, 2.0, "tank_wall"),)``.
+        tank_params: optional dict configuring the tank geometry and optional
+            inboard neutron shield. Supported keys:
+
+            - ``inboard_thickness`` (float): tank inward extent from the
+              inboard outer conformal layer (cm).
+            - ``outboard_thickness`` (float): tank outward extent from the
+              outboard outer conformal layer to the midplane bulge (cm).
+            - ``top_thickness`` / ``bottom_thickness`` (float): vertical tank
+              clearance above/below the outer conformal layer (cm).
+            - ``inboard_flat_fraction`` (0.0–0.80): fraction of tank half-height
+              that remains vertical on the inboard wall before the D-shoulders
+              (default ``0.30``).
+            - ``bulge_depth`` (float >= 0): radial recess from the midplane
+              outboard bulge to the upper/lower PF coil shelves (cm).
+            - ``bulge_height_fraction`` (0.05–0.80): half-height fraction of the
+              flat outboard midplane bulge (default ``0.24``).
+            - ``shelf_height_fraction`` (``bulge_height_fraction``–0.90):
+              half-height fraction where the sloped bulge meets the recessed PF
+              shelf wall (default ``0.38``).
+            - ``corner_radius`` (float >= 0): fillet radius on tank corners (cm).
+            - ``neutron_shield_thickness`` (float >= 0): midplane radial
+              thickness (cm) of the tapered inboard neutron shield (default ``0.0``).
+            - ``neutron_shield_name`` (str): part name for the neutron shield
+              (default ``"neutron_shield"``).
+            - ``tank_points`` (sequence of ``(R, Z)``): optional custom closed
+              polygon overriding the parameterized stepped D-tank perimeter.
+        extra_cut_shapes: optional sequence of CadQuery workplanes included in
+            the assembly and cut from overlapping core layers and vacuum.
+        extra_intersect_shapes: optional sequence of CadQuery workplanes
+            intersected with and cut from the core layers.
+        colors: optional dict mapping part or layer names to RGB(A) color tuples.
+        rotation_start_angle: starting toroidal angle in degrees. Defaults to ``0.0``.
+
+    Returns:
+        A :class:`paramak.assemblies.assembly.Assembly` for the reactor.
+    """
     if extra_cut_shapes is None:
         extra_cut_shapes = []
     if extra_intersect_shapes is None:

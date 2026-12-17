@@ -1,0 +1,233 @@
+ARC Tokamak
+===========
+
+- The :func:`~paramak.arc_tokamak` and :func:`~paramak.arc_tokamak_from_plasma` functions create parametric ARC-style tokamaks with thin conformal inner vessel layers surrounding a bulk liquid immersion blanket (such as FLiBe) inside a stepped D-shaped tank, an optional tapered inboard neutron shield, and multi-layer outer tank shells.
+
+ARC Tokamak
+-----------
+
+- Uses both ``radial_build`` and ``vertical_build`` to define any centre-column cylinders and the conformal inner vessel layers around the plasma.
+- The bulk region between the outer conformal layer and the stepped tank perimeter is filled with ``blanket_name`` (and optionally a midplane-peaked, shoulder-tapered inboard neutron shield via ``neutron_shield_thickness``), wrapped by ``tank_layers``.
+
+.. cadquery::
+    :select: result
+    :width: 100%
+    :height: 600px
+
+    import paramak
+
+    result = paramak.arc_tokamak(
+        radial_build=[
+            (paramak.LayerType.GAP, 85),
+            (paramak.LayerType.SOLID, 60, "central_column"),
+            (paramak.LayerType.SOLID, 80, "tf coil"),
+            (paramak.LayerType.GAP, 100),
+            (paramak.LayerType.SOLID, 3),
+            (paramak.LayerType.SOLID, 3),
+            (paramak.LayerType.SOLID, 2),
+            (paramak.LayerType.SOLID, 2),
+            (paramak.LayerType.GAP, 10),
+            (paramak.LayerType.PLASMA, 240),
+            (paramak.LayerType.GAP, 10),
+            (paramak.LayerType.SOLID, 2, "first_wall"),
+            (paramak.LayerType.SOLID, 2, "inner_vessel"),
+            (paramak.LayerType.SOLID, 3, "flibe_channel"),
+            (paramak.LayerType.SOLID, 3, "outer_vessel"),
+        ],
+        vertical_build=[
+            (paramak.LayerType.SOLID, 3),
+            (paramak.LayerType.SOLID, 3),
+            (paramak.LayerType.SOLID, 2),
+            (paramak.LayerType.SOLID, 2),
+            (paramak.LayerType.GAP, 30),
+            (paramak.LayerType.PLASMA, 440),
+            (paramak.LayerType.GAP, 30),
+            (paramak.LayerType.SOLID, 2),
+            (paramak.LayerType.SOLID, 2),
+            (paramak.LayerType.SOLID, 3),
+            (paramak.LayerType.SOLID, 3),
+        ],
+        triangularity=0.6,
+        rotation_angle=180,
+        blanket_name="flibe_blanket",
+        tank_params={
+            "inboard_thickness": 80.0,
+            "outboard_thickness": 120.0,
+            "top_thickness": 140.0,
+            "bulge_depth": 180.0,
+            "bulge_height_fraction": 0.30,
+            "shelf_height_fraction": 0.58,
+            "neutron_shield_thickness": 60.0,
+            "corner_radius": 0.0,
+        },
+        tank_layers=[
+            (paramak.LayerType.SOLID, 2, "tank_wall"),
+            (paramak.LayerType.SOLID, 8, "outer_shield"),
+        ],
+    )
+
+
+ARC Tokamak from plasma
+-----------------------
+
+- :func:`~paramak.arc_tokamak_from_plasma` derives ``vertical_build`` automatically from ``radial_build`` and ``elongation``, keeping the conformal inner vessel thickness uniform around the plasma.
+
+.. cadquery::
+    :select: result
+    :width: 100%
+    :height: 600px
+
+    import paramak
+
+    result = paramak.arc_tokamak_from_plasma(
+        radial_build=[
+            (paramak.LayerType.GAP, 85),
+            (paramak.LayerType.SOLID, 60, "central_column"),
+            (paramak.LayerType.SOLID, 80, "tf coil"),
+            (paramak.LayerType.GAP, 100),
+            (paramak.LayerType.SOLID, 3),
+            (paramak.LayerType.SOLID, 3),
+            (paramak.LayerType.SOLID, 2),
+            (paramak.LayerType.SOLID, 2),
+            (paramak.LayerType.GAP, 10),
+            (paramak.LayerType.PLASMA, 240),
+            (paramak.LayerType.GAP, 10),
+            (paramak.LayerType.SOLID, 2, "first_wall"),
+            (paramak.LayerType.SOLID, 2, "inner_vessel"),
+            (paramak.LayerType.SOLID, 3, "flibe_channel"),
+            (paramak.LayerType.SOLID, 3, "outer_vessel"),
+        ],
+        elongation=1.85,
+        triangularity=0.6,
+        rotation_angle=180,
+        blanket_name="flibe_blanket",
+        tank_params={
+            "inboard_thickness": 80.0,
+            "outboard_thickness": 120.0,
+            "top_thickness": 140.0,
+            "bulge_depth": 180.0,
+            "bulge_height_fraction": 0.30,
+            "shelf_height_fraction": 0.58,
+            "neutron_shield_thickness": 60.0,
+            "corner_radius": 0.0,
+        },
+        tank_layers=[
+            (paramak.LayerType.SOLID, 2, "tank_wall"),
+            (paramak.LayerType.SOLID, 8, "outer_shield"),
+        ],
+    )
+
+
+ARC Tokamak from plasma with PF and TF coils
+--------------------------------------------
+
+- Discrete Princeton-D toroidal field coils (:func:`~paramak.toroidal_field_coil_princeton_d`) and cased poloidal field coils (:func:`~paramak.poloidal_field_coil`, :func:`~paramak.poloidal_field_coil_case`) can be passed via ``extra_cut_shapes``.
+- Leaving enough inboard gap between the central column (``R = 145`` cm) and the outer conformal vessel (``R = 330`` cm) lets the TF inner legs and tank layers sit cleanly without overlapping.
+
+.. cadquery::
+    :select: result
+    :width: 100%
+    :height: 600px
+
+    import paramak
+
+    rotation_angle = 180
+
+    tf_coils = paramak.toroidal_field_coil_princeton_d(
+        r1=155,
+        r2=855,
+        thickness=50,
+        distance=32,
+        rotation_angle=rotation_angle,
+        azimuthal_placement_angles=[0, 20, 40, 60, 80, 100, 120, 140, 160, 180],
+    )
+
+    extra_cut_shapes = [tf_coils]
+
+    pf_coil_specs = [
+        (6, 46, 50, (115, 450)),
+        (6, 46, 50, (115, -450)),
+        (6, 50, 56, (140, 525)),
+        (6, 50, 56, (140, -525)),
+        (6, 42, 42, (610, 310)),
+        (6, 42, 42, (610, -310)),
+        (6, 42, 42, (610, 240)),
+        (6, 42, 42, (610, -240)),
+        (5, 34, 34, (680, 172)),
+        (5, 34, 34, (680, -172)),
+    ]
+
+    for case_thickness, height, width, center_point in pf_coil_specs:
+        extra_cut_shapes.append(
+            paramak.poloidal_field_coil(
+                height=height,
+                width=width,
+                center_point=center_point,
+                rotation_angle=rotation_angle,
+            )
+        )
+        extra_cut_shapes.append(
+            paramak.poloidal_field_coil_case(
+                coil_height=height,
+                coil_width=width,
+                casing_thickness=case_thickness,
+                center_point=center_point,
+                rotation_angle=rotation_angle,
+            )
+        )
+
+    result = paramak.arc_tokamak_from_plasma(
+        radial_build=[
+            (paramak.LayerType.GAP, 70),
+            (paramak.LayerType.SOLID, 75, "central_column"),
+            (paramak.LayerType.GAP, 185),
+            (paramak.LayerType.SOLID, 3),
+            (paramak.LayerType.SOLID, 3),
+            (paramak.LayerType.SOLID, 2),
+            (paramak.LayerType.SOLID, 2),
+            (paramak.LayerType.GAP, 10),
+            (paramak.LayerType.PLASMA, 240),
+            (paramak.LayerType.GAP, 10),
+            (paramak.LayerType.SOLID, 2, "first_wall"),
+            (paramak.LayerType.SOLID, 2, "inner_vessel"),
+            (paramak.LayerType.SOLID, 3, "flibe_channel"),
+            (paramak.LayerType.SOLID, 3, "outer_vessel"),
+        ],
+        elongation=1.85,
+        triangularity=0.6,
+        rotation_angle=rotation_angle,
+        blanket_name="flibe_blanket",
+        tank_params={
+            "inboard_thickness": 80.0,
+            "outboard_thickness": 120.0,
+            "top_thickness": 140.0,
+            "bulge_depth": 180.0,
+            "bulge_height_fraction": 0.30,
+            "shelf_height_fraction": 0.58,
+            "neutron_shield_thickness": 60.0,
+            "corner_radius": 0.0,
+        },
+        tank_layers=[
+            (paramak.LayerType.SOLID, 2, "tank_wall"),
+            (paramak.LayerType.SOLID, 8, "outer_shield"),
+        ],
+        extra_cut_shapes=extra_cut_shapes,
+    )
+
+
+Tank parameters (``tank_params``)
+--------------------------------
+
+All keys inside ``tank_params`` are optional:
+
+- ``inboard_thickness`` (cm): inward distance from the inboard conformal vessel to the tank inner wall. Note that ``inboard_thickness + sum(tank_layers)`` must be smaller than any gap separating the conformal vessel from inboard centre-column cylinders.
+- ``outboard_thickness`` (cm): outward distance from the outboard conformal vessel midplane to the protruding midplane bulge.
+- ``top_thickness``, ``bottom_thickness`` (cm): vertical tank extent above and below the outer conformal layer (``bottom_thickness`` defaults to ``top_thickness``).
+- ``inboard_flat_fraction`` (0.0–0.80): fraction of the tank half-height that stays vertical on the inboard side before curving into the D-shoulders (default ``0.30``).
+- ``bulge_depth`` (cm >= 0): radial recess from the outboard midplane bulge back to the upper/lower PF shelf walls.
+- ``bulge_height_fraction`` (0.05–0.80): half-height fraction spanned by the flat outboard midplane bulge (default ``0.24``).
+- ``shelf_height_fraction`` (``bulge_height_fraction``–0.90): half-height fraction where the sloped transition meets the recessed upper/lower PF shelf wall (default ``0.38``).
+- ``corner_radius`` (cm >= 0): optional fillet radius applied to tank vertices and propagated through outer ``tank_layers`` (default ``0.0``).
+- ``neutron_shield_thickness`` (cm >= 0): midplane thickness of the inboard neutron shield (default ``0.0``, disabled). Thickness peaks at the midplane and tapers smoothly toward zero at the upper and lower shoulder edges while keeping a FLiBe clearance around ``outer_vessel``.
+- ``neutron_shield_name`` (str): assembly part name for the inboard neutron shield (default ``"neutron_shield"``).
+- ``tank_points``: optional sequence of ``(R, Z)`` tuples defining a custom closed inner tank perimeter instead of the default stepped D-tank.
