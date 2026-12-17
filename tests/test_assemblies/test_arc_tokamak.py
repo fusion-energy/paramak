@@ -1,5 +1,6 @@
 from collections import defaultdict
 
+import cadquery as cq
 import pytest
 from cadquery.occ_impl.assembly import imprint
 
@@ -116,7 +117,7 @@ def test_arc_tokamak_from_plasma_multi_layer_tank_and_gaps():
     assert [orig for orig in origins.values() if len(orig) > 1] == []
 
 
-def test_arc_tokamak_neutron_shield_unstepped_and_no_tank_layers():
+def test_arc_tokamak_neutron_shield_unstepped_and_no_tank_layers(tmp_path):
     reactor = paramak.arc_tokamak(
         radial_build=_base_arc_radial_build(),
         vertical_build=_base_arc_vertical_build(),
@@ -135,10 +136,27 @@ def test_arc_tokamak_neutron_shield_unstepped_and_no_tank_layers():
     assert "neutron_shield" in reactor.names()
     assert "blanket" in reactor.names()
     assert "tank_wall" not in reactor.names()
+    shield_obj = next(obj.moved(loc) for obj, name, loc, _ in reactor if name.endswith("neutron_shield"))
+    blanket_obj = next(obj.moved(loc) for obj, name, loc, _ in reactor if name.endswith("blanket"))
+    # Neutron shield follows the upper/lower inboard D-shoulders up to the top/bottom peak
+    assert shield_obj.BoundingBox().zmax > 0.9 * blanket_obj.BoundingBox().zmax
+    # Midplane section is thickest and tapers thinner toward top/bottom shoulder edges
+    mid_faces = reactor._tokamak_build["part_2d"]["neutron_shield"][0]
+    mid_slice = mid_faces.intersect(paramak.assemblies.cross_section.rectangle_face(200.0, 450.0, -5.0, 5.0))
+    top_slice = mid_faces.intersect(paramak.assemblies.cross_section.rectangle_face(200.0, 500.0, 220.0, 240.0))
+    mid_width = mid_slice.BoundingBox().xmax - mid_slice.BoundingBox().xmin
+    top_width = top_slice.BoundingBox().xmax - top_slice.BoundingBox().xmin
+    assert mid_width > top_width > 0.0
     solid_count = sum(len(obj.moved(loc).Solids()) for obj, _, loc, _ in reactor)
     shape, origins = imprint(reactor)
     assert len(shape.Solids()) == solid_count
     assert [orig for orig in origins.values() if len(orig) > 1] == []
+
+    step_file = tmp_path / "arc_neutron_shield.step"
+    reactor.export(str(step_file))
+    imported = cq.importers.importStep(str(step_file))
+    assert len(imported.solids().vals()) == solid_count
+    assert all(sh.Closed() for sh in imported.shells().vals())
 
 
 def test_arc_tokamak_custom_tank_points_center_column_and_cut_shapes():

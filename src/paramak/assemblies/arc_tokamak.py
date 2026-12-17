@@ -7,6 +7,7 @@ from typing import Sequence
 
 import cadquery as cq
 
+from OCP.BRepBuilderAPI import BRepBuilderAPI_NurbsConvert
 from OCP.BRepOffsetAPI import BRepOffsetAPI_MakeOffset
 from OCP.GeomAbs import GeomAbs_Arc, GeomAbs_Intersection
 
@@ -26,8 +27,8 @@ from ..utils import (
 )
 from ..workplanes.plasma_simplified import plasma_simplified_points
 from .assembly import Assembly
-from .cross_section import moved_part, named_part, profile_face, revolve_cross_section
-from .poloidal import cut_with_shapes
+from .cross_section import moved_part, named_part, profile_face, rectangle_face, revolve_cross_section
+from .poloidal import bounding_boxes_overlap, cut_with_shapes
 from .tokamak import (
     blanket_layer_profiles,
     center_column_profiles,
@@ -253,6 +254,9 @@ def _offset_closed_face(face, dist, join_type):
         if not faces_neg:
             raise ValueError(f"Failed to offset ARC tank profile outward by {dist:g} cm.")
         result = faces_neg[0] if len(faces_neg) == 1 else faces_neg[0].fuse(*faces_neg[1:]).clean()
+    if any(edge.geomType() == "OFFSET" for edge in result.Edges()):
+        # Convert Geom_OffsetCurve edges to NURBS so revolved STEP exports keep closed shells
+        result = cq.Face(BRepBuilderAPI_NurbsConvert(result.wrapped, False).Shape())
     if result.normalAt().y < 0:
         result = cq.Face(result.wrapped.Reversed())
     return result
@@ -358,7 +362,84 @@ def _build_arc_tank_points(params, minor_radius, r_v_min, r_v_max, z_v_min, z_v_
     pts.append((r_shelf, z_shelf_corner_bot))
     pts.extend(lower_shoulder)
 
-    return pts, (r_in, r_peak_top, z_in_bot, z_in_top)
+    return pts, {
+        "inboard_chain": [*lower_shoulder, *upper_shoulder],
+        "r_in": r_in,
+        "z_in_bot": z_in_bot,
+        "z_in_top": z_in_top,
+    }
+
+
+def _build_inboard_neutron_shield(
+    bulk_faces, tank_inner_face, outer_conformal_face, shield_t, inboard_ref, join_type, params
+):
+    """Carves a curved ARC-style inboard neutron shield inside the tank along the inboard wall and D-shoulders."""
+    bulk_comp = cq.Compound.makeCompound(bulk_faces)
+    tb = tank_inner_face.BoundingBox()
+    cb = outer_conformal_face.BoundingBox()
+
+    if inboard_ref is not None:
+        inboard_chain = inboard_ref["inboard_chain"]
+        inboard_clear = params["inboard_thickness"] - shield_t
+        flibe_gap = max(2.0, min(15.0, 0.5 * inboard_clear)) if inboard_clear > 4.0 else 2.0
+    else:
+        r_limit = min(tb.xmin + shield_t, cb.xmin - 1.0)
+        if r_limit <= tb.xmin + 1e-3:
+            return [], bulk_faces
+        shield_box = profile_face([
+            (tb.xmin - 5.0, tb.zmin - 5.0, "straight"),
+            (r_limit, tb.zmin - 5.0, "straight"),
+            (r_limit, tb.zmax + 5.0, "straight"),
+            (tb.xmin - 5.0, tb.zmax + 5.0, "straight"),
+            (tb.xmin - 5.0, tb.zmin - 5.0, "straight"),
+        ])
+        shield_faces = [f for f in bulk_comp.intersect(shield_box).Faces() if f.Area() > 1e-4]
+        if shield_faces:
+            bulk_faces = [f for f in bulk_comp.cut(cq.Compound.makeCompound(shield_faces)).Faces() if f.Area() > 1e-4]
+        return shield_faces, bulk_faces
+
+    # Refine the flat inboard segment and taper thickness smoothly from full shield_t
+    # at the midplane down to sharp zero-thickness tips at the upper/lower edges.
+    dense_chain = [inboard_chain[0]]
+    for pt in inboard_chain[1:]:
+        if math.hypot(pt[0] - dense_chain[-1][0], pt[1] - dense_chain[-1][1]) > 1e-6:
+            dense_chain.append(pt)
+
+    mid_idx = len(dense_chain) // 2
+    if mid_idx > 0 and abs(dense_chain[mid_idx][0] - dense_chain[mid_idx - 1][0]) < 1e-6:
+        p_lo, p_hi = dense_chain[mid_idx - 1], dense_chain[mid_idx]
+        if abs(p_hi[1] - p_lo[1]) > 1e-6:
+            mids = [(p_lo[0], p_lo[1] + frac * (p_hi[1] - p_lo[1])) for frac in (0.25, 0.5, 0.75)]
+            dense_chain = [*dense_chain[:mid_idx], *mids, *dense_chain[mid_idx:]]
+
+    z_bot, z_top = dense_chain[0][1], dense_chain[-1][1]
+    z_mid = 0.5 * (z_bot + z_top)
+
+    right_pts = []
+    for idx in range(1, len(dense_chain) - 1):
+        p_prev, p_cur, p_next = dense_chain[idx - 1], dense_chain[idx], dense_chain[idx + 1]
+        tr = p_next[0] - p_prev[0]
+        tz = p_next[1] - p_prev[1]
+        norm = math.hypot(tr, tz)
+        if norm < 1e-9:
+            continue
+        # Moving from bottom peak to top peak, (tz, -tr) points inward into the tank.
+        nr, nz = tz / norm, -tr / norm
+        half_span = max(z_top - z_mid, 1e-6) if p_cur[1] >= z_mid else max(z_mid - z_bot, 1e-6)
+        u = min(1.0, abs(p_cur[1] - z_mid) / half_span)
+        t_local = shield_t * math.exp(-3.0 * u * u) * max(0.0, 1.0 - u * u)
+        right_pts.append((p_cur[0] + t_local * nr, p_cur[1] + t_local * nz))
+
+    poly = [dense_chain[0], *right_pts, dense_chain[-1], *reversed(dense_chain[:-1])]
+    shield_raw = profile_face([(r, z, "straight") for r, z in [*poly, poly[0]]])
+    ov_cleared = _offset_closed_face(outer_conformal_face, flibe_gap, join_type)
+    shield_region = bulk_comp.intersect(shield_raw).cut(ov_cleared)
+    shield_faces = [f for f in shield_region.Faces() if f.Area() > 1e-4]
+    if shield_faces:
+        bulk_faces = [
+            f for f in bulk_comp.cut(cq.Compound.makeCompound(shield_faces)).Faces() if f.Area() > 1e-4
+        ]
+    return shield_faces, bulk_faces
 
 
 def arc_tokamak_from_plasma(
@@ -496,26 +577,15 @@ def arc_tokamak(
     shield_t = params["neutron_shield_thickness"]
     shield_faces = []
     if shield_t > 0:
-        # Carve inboard neutron shield along the inboard side of the bulk tank.
-        shield_r_limit = (
-            inboard_ref[0] + shield_t
-            if inboard_ref is not None
-            else tank_inner_face.BoundingBox().xmin + shield_t
+        shield_faces, bulk_faces = _build_inboard_neutron_shield(
+            bulk_faces=bulk_faces,
+            tank_inner_face=tank_inner_face,
+            outer_conformal_face=outer_conformal_face,
+            shield_t=shield_t,
+            inboard_ref=inboard_ref,
+            join_type=join_type,
+            params=params,
         )
-        tb = tank_inner_face.BoundingBox()
-        cap_r = min(shield_r_limit, conformal_bbox.xmin - 1.0)
-        if cap_r > tb.xmin + 1e-3:
-            shield_box = profile_face([
-                (tb.xmin - 5.0, tb.zmin - 5.0, "straight"),
-                (cap_r, tb.zmin - 5.0, "straight"),
-                (cap_r, tb.zmax + 5.0, "straight"),
-                (tb.xmin - 5.0, tb.zmax + 5.0, "straight"),
-                (tb.xmin - 5.0, tb.zmin - 5.0, "straight"),
-            ])
-            bulk_comp = cq.Compound.makeCompound(bulk_faces)
-            shield_faces = [f for f in bulk_comp.intersect(shield_box).Faces() if f.Area() > 1e-4]
-            if shield_faces:
-                bulk_faces = [f for f in bulk_comp.cut(cq.Compound.makeCompound(shield_faces)).Faces() if f.Area() > 1e-4]
 
     if shield_faces:
         tank_layer_profiles.append((params["neutron_shield_name"], shield_faces, params["neutron_shield_name"]))
@@ -537,8 +607,18 @@ def arc_tokamak(
         cumulative_outer = next_dist
         prev_outer_face = next_face
 
-    # Ensure no tank/outer layer overlaps any centre-column cylinder
+    # Extend central column cylinders to span the full outer tank height and guard against overlaps
     if column_profiles:
+        tank_outer_bbox = prev_outer_face.BoundingBox()
+        extended_columns = []
+        for col_name, col_faces in column_profiles:
+            new_faces = []
+            for face in col_faces:
+                cb = face.BoundingBox()
+                new_faces.append(rectangle_face(cb.xmin, cb.xmax, tank_outer_bbox.zmin, tank_outer_bbox.zmax))
+            extended_columns.append((col_name, new_faces))
+        column_profiles = extended_columns
+
         col_comp = cq.Compound.makeCompound([f for _, faces in column_profiles for f in faces])
         outer_shell_faces = [f for _, faces, _ in tank_layer_profiles for f in faces]
         if sum(f.Area() for f in cq.Compound.makeCompound(outer_shell_faces).intersect(col_comp).Faces()) > 1e-4:
@@ -627,8 +707,11 @@ def arc_tokamak(
         color = resolve_assembly_color(
             name, radial_layer_names.index(radial_layer_name), colors, layer_name=radial_layer_name
         )
+        entry_box = cq.Compound.makeCompound(entry.vals()).BoundingBox()
         for cutter in cutters:
-            entry = entry.cut(cutter)
+            cutter_box = cq.Compound.makeCompound(cutter.vals()).BoundingBox()
+            if bounding_boxes_overlap(entry_box, cutter_box):
+                entry = entry.cut(cutter)
         existing_names = set(my_assembly.objects)
         my_assembly._add_split_solids(entry, name=name, color=cq.Color(*color), number_by_position=True)
         added_names = set(my_assembly.objects) - existing_names
