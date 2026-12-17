@@ -4,9 +4,10 @@ import paramak
 # immersion tank with inboard neutron shield, and multi-layer outer tank shells.
 my_reactor = paramak.arc_tokamak(
     radial_build=[
-        (paramak.LayerType.GAP, 70),
-        (paramak.LayerType.SOLID, 75, "central_column"),
-        (paramak.LayerType.GAP, 185),
+        (paramak.LayerType.GAP, 85),
+        (paramak.LayerType.SOLID, 60, "central_column"),
+        (paramak.LayerType.SOLID, 80, "tf coil"),
+        (paramak.LayerType.GAP, 100),
         (paramak.LayerType.SOLID, 3),
         (paramak.LayerType.SOLID, 3),
         (paramak.LayerType.SOLID, 2),
