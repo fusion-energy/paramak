@@ -57,7 +57,11 @@ ARC Tokamak
             "bulge_depth": 180.0,
             "bulge_height_fraction": 0.30,
             "shelf_height_fraction": 0.58,
+            "top_slope_fraction": 0.05,
             "neutron_shield_thickness": 60.0,
+            "neutron_shield_flibe_gap": 10.0,
+            "neutron_shield_taper": 3.0,
+            "neutron_shield_vertical_fraction": 1.0,
             "corner_radius": 0.0,
         },
         tank_layers=[
@@ -108,7 +112,11 @@ ARC Tokamak from plasma
             "bulge_depth": 180.0,
             "bulge_height_fraction": 0.30,
             "shelf_height_fraction": 0.58,
+            "top_slope_fraction": 0.05,
             "neutron_shield_thickness": 60.0,
+            "neutron_shield_flibe_gap": 10.0,
+            "neutron_shield_taper": 3.0,
+            "neutron_shield_vertical_fraction": 1.0,
             "corner_radius": 0.0,
         },
         tank_layers=[
@@ -204,7 +212,11 @@ ARC Tokamak from plasma with PF and TF coils
             "bulge_depth": 180.0,
             "bulge_height_fraction": 0.30,
             "shelf_height_fraction": 0.58,
+            "top_slope_fraction": 0.05,
             "neutron_shield_thickness": 60.0,
+            "neutron_shield_flibe_gap": 10.0,
+            "neutron_shield_taper": 3.0,
+            "neutron_shield_vertical_fraction": 1.0,
             "corner_radius": 0.0,
         },
         tank_layers=[
@@ -227,7 +239,11 @@ All keys inside ``tank_params`` are optional:
 - ``bulge_depth`` (cm >= 0): radial recess from the outboard midplane bulge back to the upper/lower PF shelf walls.
 - ``bulge_height_fraction`` (0.05–0.80): half-height fraction spanned by the flat outboard midplane bulge (default ``0.24``).
 - ``shelf_height_fraction`` (``bulge_height_fraction``–0.90): half-height fraction where the sloped transition meets the recessed upper/lower PF shelf wall (default ``0.38``).
+- ``top_slope_fraction`` (0.0–1.0): downward slope drop at the outer upper/lower shelf corners relative to the D-shoulder vertical span (default ``0.02``).
 - ``corner_radius`` (cm >= 0): optional fillet radius applied to tank vertices and propagated through outer ``tank_layers`` (default ``0.0``).
-- ``neutron_shield_thickness`` (cm >= 0): midplane thickness of the inboard neutron shield (default ``0.0``, disabled). Thickness peaks at the midplane and tapers smoothly toward zero at the upper and lower shoulder edges while keeping a FLiBe clearance around ``outer_vessel``.
+- ``neutron_shield_thickness`` (cm >= 0): midplane thickness of the inboard neutron shield (default ``0.0``, disabled). Thickness peaks at the midplane and tapers smoothly toward zero at the upper and lower edges while keeping a FLiBe clearance around ``outer_vessel``.
 - ``neutron_shield_name`` (str): assembly part name for the inboard neutron shield (default ``"neutron_shield"``).
+- ``neutron_shield_flibe_gap`` (cm >= 0 or ``None``): explicit FLiBe clearance preserved between the outer conformal vessel and the neutron shield (defaults to ``None``, adaptive ``2–15`` cm gap).
+- ``neutron_shield_taper`` (float >= 0): axial falloff exponent controlling how rapidly the neutron shield thins away from the midplane (default ``3.0``).
+- ``neutron_shield_vertical_fraction`` (0.0 < val <= 1.0): fraction of the upper/lower inboard tank half-height spanned by the neutron shield (default ``1.0``).
 - ``tank_points``: optional sequence of ``(R, Z)`` tuples defining a custom closed inner tank perimeter instead of the default stepped D-tank.

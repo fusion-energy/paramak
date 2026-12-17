@@ -274,6 +274,55 @@ def test_arc_tokamak_full_360_with_fillets_and_neutron_shield():
     assert [orig for orig in origins.values() if len(orig) > 1] == []
 
 
+def test_arc_tokamak_shield_taper_gap_vertical_fraction_and_top_slope():
+    rb = _base_arc_radial_build()
+    vb = _base_arc_vertical_build()
+
+    # Custom neutron_shield_flibe_gap, taper, vertical_fraction < 1, and sloped top corner
+    reactor_partial = paramak.arc_tokamak(
+        radial_build=rb,
+        vertical_build=vb,
+        triangularity=0.6,
+        rotation_angle=90,
+        tank_params={
+            "inboard_thickness": 80.0,
+            "outboard_thickness": 100.0,
+            "top_thickness": 100.0,
+            "bulge_depth": 140.0,
+            "bulge_height_fraction": 0.25,
+            "shelf_height_fraction": 0.50,
+            "top_slope_fraction": 0.15,
+            "neutron_shield_thickness": 65.0,
+            "neutron_shield_flibe_gap": 10.0,
+            "neutron_shield_taper": 5.0,
+            "neutron_shield_vertical_fraction": 0.65,
+        },
+    )
+    shield_obj = next(obj.moved(loc) for obj, name, loc, _ in reactor_partial if name.endswith("neutron_shield"))
+    blanket_obj = next(obj.moved(loc) for obj, name, loc, _ in reactor_partial if name.endswith("blanket"))
+    assert 0.5 * blanket_obj.BoundingBox().zmax < shield_obj.BoundingBox().zmax < 0.85 * blanket_obj.BoundingBox().zmax
+
+    # Verify explicit bulge_depth clamping emits a warning
+    with pytest.warns(UserWarning, match="clamped"):
+        paramak.arc_tokamak(
+            radial_build=rb,
+            vertical_build=vb,
+            triangularity=0.6,
+            rotation_angle=90,
+            tank_params={"bulge_depth": 500.0},
+        )
+
+    # Validation for new tank_params keys
+    with pytest.raises(ValueError, match="neutron_shield_vertical_fraction"):
+        paramak.arc_tokamak(rb, vb, tank_params={"neutron_shield_vertical_fraction": 1.2})
+
+    with pytest.raises(ValueError, match="top_slope_fraction"):
+        paramak.arc_tokamak(rb, vb, tank_params={"shelf_height_fraction": 0.70, "top_slope_fraction": 0.60})
+
+    with pytest.raises(ValueError, match="neutron_shield_taper"):
+        paramak.arc_tokamak(rb, vb, tank_params={"neutron_shield_taper": -1.0})
+
+
 def test_arc_tokamak_validation():
     rb = _base_arc_radial_build()
     vb = _base_arc_vertical_build()

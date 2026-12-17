@@ -88,7 +88,11 @@ my_reactor = paramak.arc_tokamak(
         "bulge_depth": 180.0,
         "bulge_height_fraction": 0.30,
         "shelf_height_fraction": 0.58,
+        "top_slope_fraction": 0.05,
         "neutron_shield_thickness": 60.0,
+        "neutron_shield_flibe_gap": 10.0,
+        "neutron_shield_taper": 3.0,
+        "neutron_shield_vertical_fraction": 1.0,
         "corner_radius": 0.0,
     },
     tank_layers=[

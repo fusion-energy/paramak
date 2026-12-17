@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import warnings
 from typing import Sequence
 
 import cadquery as cq
@@ -47,10 +48,14 @@ ARC_TANK_PARAM_KEYS = {
     "bulge_depth",
     "bulge_height_fraction",
     "shelf_height_fraction",
+    "top_slope_fraction",
     "corner_radius",
     "tank_points",
     "neutron_shield_thickness",
     "neutron_shield_name",
+    "neutron_shield_flibe_gap",
+    "neutron_shield_taper",
+    "neutron_shield_vertical_fraction",
 }
 
 
@@ -110,6 +115,16 @@ def _resolve_tank_params(tank_params, minor_radius, r_v_min, r_v_max, z_v_min, z
     neutron_shield_name = _get("neutron_shield_name", "neutron_shield")
     if not isinstance(neutron_shield_name, str) or not neutron_shield_name.strip():
         raise ValueError("tank_params['neutron_shield_name'] must be a non-empty string.")
+    neutron_shield_flibe_gap_raw = params_in.get("neutron_shield_flibe_gap")
+    neutron_shield_flibe_gap = None
+    if neutron_shield_flibe_gap_raw is not None:
+        neutron_shield_flibe_gap = float(neutron_shield_flibe_gap_raw)
+        validate_non_negative(neutron_shield_flibe_gap, "tank_params['neutron_shield_flibe_gap']")
+    neutron_shield_taper = float(_get("neutron_shield_taper", 3.0))
+    validate_non_negative(neutron_shield_taper, "tank_params['neutron_shield_taper']")
+    neutron_shield_vertical_fraction = float(_get("neutron_shield_vertical_fraction", 1.0))
+    if not (0.0 < neutron_shield_vertical_fraction <= 1.0) or not math.isfinite(neutron_shield_vertical_fraction):
+        raise ValueError("tank_params['neutron_shield_vertical_fraction'] must be in (0.0, 1.0].")
 
     if tank_points is not None:
         if not isinstance(tank_points, (list, tuple)) or len(tank_points) < 3:
@@ -127,6 +142,9 @@ def _resolve_tank_params(tank_params, minor_radius, r_v_min, r_v_max, z_v_min, z
             "corner_radius": corner_radius,
             "neutron_shield_thickness": neutron_shield_thickness,
             "neutron_shield_name": neutron_shield_name,
+            "neutron_shield_flibe_gap": neutron_shield_flibe_gap,
+            "neutron_shield_taper": neutron_shield_taper,
+            "neutron_shield_vertical_fraction": neutron_shield_vertical_fraction,
         }
 
     default_inboard = min(max(0.35 * minor_radius, 30.0), max(0.75 * r_v_min, 10.0))
@@ -138,9 +156,11 @@ def _resolve_tank_params(tank_params, minor_radius, r_v_min, r_v_max, z_v_min, z
     top_thickness = float(_get("top_thickness", default_top))
     bottom_thickness = float(_get("bottom_thickness", top_thickness))
     inboard_flat_fraction = float(_get("inboard_flat_fraction", 0.30))
+    bulge_depth_supplied = "bulge_depth" in params_in and params_in["bulge_depth"] is not None
     bulge_depth = float(_get("bulge_depth", 0.55 * outboard_thickness))
     bulge_height_fraction = float(_get("bulge_height_fraction", 0.24))
     shelf_height_fraction = float(_get("shelf_height_fraction", 0.38))
+    top_slope_fraction = float(_get("top_slope_fraction", 0.02))
 
     for key, val in (
         ("inboard_thickness", inboard_thickness),
@@ -159,6 +179,8 @@ def _resolve_tank_params(tank_params, minor_radius, r_v_min, r_v_max, z_v_min, z
         raise ValueError(
             "tank_params['shelf_height_fraction'] must be greater than bulge_height_fraction and at most 0.90."
         )
+    if not (0.0 <= top_slope_fraction < 1.0) or not math.isfinite(top_slope_fraction):
+        raise ValueError("tank_params['top_slope_fraction'] must be in [0.0, 1.0).")
     if r_v_min - inboard_thickness <= 0:
         raise ValueError(
             f"tank_params['inboard_thickness'] ({inboard_thickness:g}) leaves no positive inboard radius "
@@ -173,11 +195,16 @@ def _resolve_tank_params(tank_params, minor_radius, r_v_min, r_v_max, z_v_min, z
         "bottom_thickness": bottom_thickness,
         "inboard_flat_fraction": inboard_flat_fraction,
         "bulge_depth": bulge_depth,
+        "bulge_depth_supplied": bulge_depth_supplied,
         "bulge_height_fraction": bulge_height_fraction,
         "shelf_height_fraction": shelf_height_fraction,
+        "top_slope_fraction": top_slope_fraction,
         "corner_radius": corner_radius,
         "neutron_shield_thickness": neutron_shield_thickness,
         "neutron_shield_name": neutron_shield_name,
+        "neutron_shield_flibe_gap": neutron_shield_flibe_gap,
+        "neutron_shield_taper": neutron_shield_taper,
+        "neutron_shield_vertical_fraction": neutron_shield_vertical_fraction,
     }
 
 
@@ -299,8 +326,15 @@ def _build_arc_tank_points(params, minor_radius, r_v_min, r_v_max, z_v_min, z_v_
         upper_vessel.BoundingBox().xmax if upper_vessel.Faces() else r_v_max,
         lower_vessel.BoundingBox().xmax if lower_vessel.Faces() else r_v_max,
     ) + max(0.08 * minor_radius, 5.0)
-    r_shelf = max(r_out - params["bulge_depth"], min_shelf_r)
-    r_shelf = min(r_shelf, r_out)
+    raw_r_shelf = r_out - params["bulge_depth"]
+    r_shelf = min(max(raw_r_shelf, min_shelf_r), r_out)
+    if params.get("bulge_depth_supplied") and raw_r_shelf < min_shelf_r - 1e-6:
+        warnings.warn(
+            f"tank_params['bulge_depth'] ({params['bulge_depth']:g} cm) was clamped to "
+            f"{r_out - r_shelf:g} cm so the upper/lower shelf clears the inner conformal vessel.",
+            UserWarning,
+            stacklevel=3,
+        )
 
     # Find the radius of the top/bottom-most part of the inner conformal vessel
     # so the tank reaches full vertical clearance above the X-point shoulder.
@@ -349,8 +383,13 @@ def _build_arc_tank_points(params, minor_radius, r_v_min, r_v_max, z_v_min, z_v_
         for a in reversed(angles_deg)
     ]
 
-    z_shelf_corner_top = z_top - 0.02 * (z_top - z_in_top)
-    z_shelf_corner_bot = z_bot - 0.02 * (z_bot - z_in_bot)
+    z_shelf_corner_top = z_top - params["top_slope_fraction"] * (z_top - z_in_top)
+    z_shelf_corner_bot = z_bot - params["top_slope_fraction"] * (z_bot - z_in_bot)
+    if z_shelf_corner_top <= shelf_z_top + 1e-3 or z_shelf_corner_bot >= shelf_z_bot - 1e-3:
+        raise ValueError(
+            "tank_params['top_slope_fraction'] lowers the outboard corner below shelf_height_fraction; "
+            "reduce top_slope_fraction or shelf_height_fraction."
+        )
 
     pts = list(upper_shoulder)
     pts.append((r_shelf, z_shelf_corner_top))
@@ -377,6 +416,31 @@ def _build_arc_tank_points(params, minor_radius, r_v_min, r_v_max, z_v_min, z_v_
     }
 
 
+def _clip_inboard_chain(chain, z_lo, z_hi):
+    """Clips a Z-ascending (R, Z) chain to [z_lo, z_hi], interpolating exact endpoints."""
+    clipped = []
+    for p0, p1 in zip(chain[:-1], chain[1:]):
+        r0, z0 = p0
+        r1, z1 = p1
+        if z1 < z_lo - 1e-9 or z0 > z_hi + 1e-9:
+            continue
+        if z0 < z_lo - 1e-9 and z1 >= z_lo - 1e-9:
+            t = (z_lo - z0) / max(z1 - z0, 1e-9)
+            clipped.append((r0 + t * (r1 - r0), z_lo))
+        elif z0 >= z_lo - 1e-9 and z0 <= z_hi + 1e-9:
+            clipped.append(p0)
+        if z1 > z_hi + 1e-9 and z0 <= z_hi + 1e-9:
+            t = (z_hi - z0) / max(z1 - z0, 1e-9)
+            clipped.append((r0 + t * (r1 - r0), z_hi))
+    if chain[-1][1] <= z_hi + 1e-9 and chain[-1][1] >= z_lo - 1e-9:
+        clipped.append(chain[-1])
+    dedup = [clipped[0]] if clipped else []
+    for pt in clipped[1:]:
+        if math.hypot(pt[0] - dedup[-1][0], pt[1] - dedup[-1][1]) > 1e-6:
+            dedup.append(pt)
+    return dedup
+
+
 def _build_inboard_neutron_shield(
     bulk_faces, tank_inner_face, outer_conformal_face, shield_t, inboard_ref, join_type, params
 ):
@@ -385,14 +449,25 @@ def _build_inboard_neutron_shield(
     tb = tank_inner_face.BoundingBox()
     cb = outer_conformal_face.BoundingBox()
 
+    explicit_gap = params.get("neutron_shield_flibe_gap")
     if inboard_ref is not None:
         inboard_chain = inboard_ref["inboard_chain"]
-        inboard_clear = max(0.0, params["inboard_thickness"] - shield_t)
-        min_gap = min(2.0, 0.25 * params["inboard_thickness"])
-        flibe_gap = max(min_gap, min(15.0, 0.5 * inboard_clear))
+        if explicit_gap is not None:
+            flibe_gap = explicit_gap
+        else:
+            inboard_clear = max(0.0, params["inboard_thickness"] - shield_t)
+            min_gap = min(2.0, 0.25 * params["inboard_thickness"])
+            flibe_gap = max(min_gap, min(15.0, 0.5 * inboard_clear))
     else:
-        r_limit = min(tb.xmin + shield_t, cb.xmin - 1.0)
+        clearance = 1.0 if explicit_gap is None else explicit_gap
+        r_limit = min(tb.xmin + shield_t, cb.xmin - clearance)
         if r_limit <= tb.xmin + 1e-3:
+            warnings.warn(
+                "tank_params['neutron_shield_thickness'] produced no shield geometry "
+                "(check neutron_shield_flibe_gap vs. available inboard tank space).",
+                UserWarning,
+                stacklevel=3,
+            )
             return [], bulk_faces
         shield_box = profile_face([
             (tb.xmin - 5.0, tb.zmin - 5.0, "straight"),
@@ -420,8 +495,19 @@ def _build_inboard_neutron_shield(
             mids = [(p_lo[0], p_lo[1] + frac * (p_hi[1] - p_lo[1])) for frac in (0.25, 0.5, 0.75)]
             dense_chain = [*dense_chain[:mid_idx], *mids, *dense_chain[mid_idx:]]
 
+    z_bot_full, z_top_full = dense_chain[0][1], dense_chain[-1][1]
+    z_mid = 0.5 * (z_bot_full + z_top_full)
+    v_frac = params["neutron_shield_vertical_fraction"]
+    if v_frac < 1.0 - 1e-9:
+        z_lo = z_mid - v_frac * (z_mid - z_bot_full)
+        z_hi = z_mid + v_frac * (z_top_full - z_mid)
+        dense_chain = _clip_inboard_chain(dense_chain, z_lo, z_hi)
+
+    if len(dense_chain) < 3:
+        return [], bulk_faces
+
     z_bot, z_top = dense_chain[0][1], dense_chain[-1][1]
-    z_mid = 0.5 * (z_bot + z_top)
+    taper = params["neutron_shield_taper"]
 
     right_pts = []
     for idx in range(1, len(dense_chain) - 1):
@@ -435,18 +521,25 @@ def _build_inboard_neutron_shield(
         nr, nz = tz / norm, -tr / norm
         half_span = max(z_top - z_mid, 1e-6) if p_cur[1] >= z_mid else max(z_mid - z_bot, 1e-6)
         u = min(1.0, abs(p_cur[1] - z_mid) / half_span)
-        t_local = shield_t * math.exp(-3.0 * u * u) * max(0.0, 1.0 - u * u)
+        t_local = shield_t * math.exp(-taper * u * u) * max(0.0, 1.0 - u * u)
         right_pts.append((p_cur[0] + t_local * nr, p_cur[1] + t_local * nz))
 
     poly = [dense_chain[0], *right_pts, dense_chain[-1], *reversed(dense_chain[:-1])]
     shield_raw = profile_face([(r, z, "straight") for r, z in [*poly, poly[0]]])
-    ov_cleared = _offset_closed_face(outer_conformal_face, flibe_gap, join_type)
+    ov_cleared = outer_conformal_face if flibe_gap == 0.0 else _offset_closed_face(outer_conformal_face, flibe_gap, join_type)
     shield_region = bulk_comp.intersect(shield_raw).cut(ov_cleared)
     shield_faces = [f for f in shield_region.Faces() if f.Area() > 1e-4]
     if shield_faces:
         bulk_faces = [
             f for f in bulk_comp.cut(cq.Compound.makeCompound(shield_faces)).Faces() if f.Area() > 1e-4
         ]
+    else:
+        warnings.warn(
+            "tank_params['neutron_shield_thickness'] produced no shield geometry "
+            "(check neutron_shield_flibe_gap vs. inboard_thickness).",
+            UserWarning,
+            stacklevel=3,
+        )
     return shield_faces, bulk_faces
 
 
@@ -574,11 +667,23 @@ def arc_tokamak(
             - ``shelf_height_fraction`` (``bulge_height_fraction``–0.90):
               half-height fraction where the sloped bulge meets the recessed PF
               shelf wall (default ``0.38``).
+            - ``top_slope_fraction`` (0.0–1.0): downward slope drop at the outer
+              upper/lower shelf corners relative to the D-shoulder vertical span
+              (default ``0.02``).
             - ``corner_radius`` (float >= 0): fillet radius on tank corners (cm).
             - ``neutron_shield_thickness`` (float >= 0): midplane radial
               thickness (cm) of the tapered inboard neutron shield (default ``0.0``).
             - ``neutron_shield_name`` (str): part name for the neutron shield
               (default ``"neutron_shield"``).
+            - ``neutron_shield_flibe_gap`` (float >= 0 or ``None``): explicit
+              FLiBe clearance (cm) preserved between ``outer_vessel`` and the
+              neutron shield. Defaults to ``None`` (adaptive ``2–15`` cm gap).
+            - ``neutron_shield_taper`` (float >= 0): exponential axial falloff
+              exponent controlling how fast the neutron shield thins away from
+              the midplane (default ``3.0``).
+            - ``neutron_shield_vertical_fraction`` (0.0 < val <= 1.0): fraction
+              of the upper/lower inboard tank half-height spanned by the neutron
+              shield (default ``1.0``).
             - ``tank_points`` (sequence of ``(R, Z)``): optional custom closed
               polygon overriding the parameterized stepped D-tank perimeter.
         extra_cut_shapes: optional sequence of CadQuery workplanes included in
