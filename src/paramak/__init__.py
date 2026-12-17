@@ -1,5 +1,6 @@
 from importlib.metadata import version
 
+from .assemblies.arc_tokamak import arc_tokamak, arc_tokamak_from_plasma
 from .assemblies.paper_reactors import (
     arc_from_2026_paper,
     eu_demo_from_2015_paper,
@@ -36,6 +37,8 @@ __version__ = version("paramak")
 __all__ = [
     "LayerType",
     "arc_from_2026_paper",
+    "arc_tokamak",
+    "arc_tokamak_from_plasma",
     "__version__",
     "blanket_constant_thickness_arc_h",
     "blanket_from_plasma",

@@ -1,0 +1,274 @@
+from collections import defaultdict
+
+import pytest
+from cadquery.occ_impl.assembly import imprint
+
+import paramak
+
+L = paramak.LayerType
+
+
+def _base_arc_radial_build():
+    return [
+        (L.GAP, 330),
+        (L.SOLID, 3),
+        (L.SOLID, 3),
+        (L.SOLID, 2),
+        (L.SOLID, 2),
+        (L.GAP, 10),
+        (L.PLASMA, 240),
+        (L.GAP, 10),
+        (L.SOLID, 2, "first_wall"),
+        (L.SOLID, 2, "inner_vessel"),
+        (L.SOLID, 3, "flibe_channel"),
+        (L.SOLID, 3, "outer_vessel"),
+    ]
+
+
+def _base_arc_vertical_build():
+    return [
+        (L.SOLID, 3),
+        (L.SOLID, 3),
+        (L.SOLID, 2),
+        (L.SOLID, 2),
+        (L.GAP, 30),
+        (L.PLASMA, 440),
+        (L.GAP, 30),
+        (L.SOLID, 2),
+        (L.SOLID, 2),
+        (L.SOLID, 3),
+        (L.SOLID, 3),
+    ]
+
+
+def test_arc_tokamak_defaults_and_imprint():
+    reactor = paramak.arc_tokamak(
+        radial_build=_base_arc_radial_build(),
+        vertical_build=_base_arc_vertical_build(),
+        triangularity=0.6,
+        rotation_angle=90,
+    )
+
+    assert reactor.names() == [
+        "first_wall",
+        "inner_vessel",
+        "flibe_channel",
+        "outer_vessel",
+        "blanket",
+        "tank_wall",
+        "plasma",
+        "vacuum",
+    ]
+    for obj, *_ in reactor:
+        assert obj.isValid()
+
+    solid_count = sum(len(obj.moved(loc).Solids()) for obj, _, loc, _ in reactor)
+    shape, origins = imprint(reactor)
+    assert len(shape.Solids()) == solid_count
+    assert [orig for orig in origins.values() if len(orig) > 1] == []
+
+    parts_on_face = defaultdict(set)
+    for solid, solid_origins in origins.items():
+        for face in solid.Faces():
+            parts_on_face[face].update(origin.split("/")[-1] for origin in solid_origins)
+    shared = {tuple(sorted(parts)) for parts in parts_on_face.values() if len(parts) == 2}
+    assert ("first_wall", "vacuum") in shared
+    assert ("blanket", "outer_vessel") in shared
+    assert ("blanket", "tank_wall") in shared
+
+
+def test_arc_tokamak_from_plasma_multi_layer_tank_and_gaps():
+    reactor = paramak.arc_tokamak_from_plasma(
+        radial_build=[
+            (L.GAP, 330),
+            (L.SOLID, 3),
+            (L.SOLID, 2),
+            (L.GAP, 15),
+            (L.PLASMA, 240),
+            (L.GAP, 15),
+            (L.SOLID, 2, "first_wall"),
+            (L.SOLID, 3, "vacuum_vessel"),
+        ],
+        elongation=1.9,
+        triangularity=0.6,
+        rotation_angle=90,
+        blanket_name="flibe_blanket",
+        tank_params={"corner_radius": 18.0},
+        tank_layers=[
+            (L.SOLID, 3, "tank_wall"),
+            (L.GAP, 5),
+            (L.SOLID, 10, "cryostat"),
+        ],
+    )
+
+    assert reactor.names() == [
+        "first_wall",
+        "vacuum_vessel",
+        "flibe_blanket",
+        "tank_wall",
+        "cryostat",
+        "plasma",
+        "vacuum",
+    ]
+    solid_count = sum(len(obj.moved(loc).Solids()) for obj, _, loc, _ in reactor)
+    shape, origins = imprint(reactor)
+    assert len(shape.Solids()) == solid_count
+    assert [orig for orig in origins.values() if len(orig) > 1] == []
+
+
+def test_arc_tokamak_neutron_shield_unstepped_and_no_tank_layers():
+    reactor = paramak.arc_tokamak(
+        radial_build=_base_arc_radial_build(),
+        vertical_build=_base_arc_vertical_build(),
+        triangularity=0.6,
+        rotation_angle=90,
+        tank_layers=None,
+        tank_params={
+            "inboard_thickness": 80.0,
+            "outboard_thickness": 100.0,
+            "top_thickness": 55.0,
+            "bulge_depth": 0.0,
+            "neutron_shield_thickness": 40.0,
+        },
+    )
+
+    assert "neutron_shield" in reactor.names()
+    assert "blanket" in reactor.names()
+    assert "tank_wall" not in reactor.names()
+    solid_count = sum(len(obj.moved(loc).Solids()) for obj, _, loc, _ in reactor)
+    shape, origins = imprint(reactor)
+    assert len(shape.Solids()) == solid_count
+    assert [orig for orig in origins.values() if len(orig) > 1] == []
+
+
+def test_arc_tokamak_custom_tank_points_center_column_and_cut_shapes():
+    pf_coil = paramak.poloidal_field_coil(
+        height=30,
+        width=30,
+        center_point=(665, 190),
+        rotation_angle=90,
+        name="pf_coil",
+    )
+    reactor = paramak.arc_tokamak(
+        radial_build=[
+            (L.GAP, 100),
+            (L.SOLID, 50, "central_column"),
+            (L.GAP, 180),
+            (L.SOLID, 3),
+            (L.SOLID, 2),
+            (L.GAP, 15),
+            (L.PLASMA, 240),
+            (L.GAP, 15),
+            (L.SOLID, 2, "first_wall"),
+            (L.SOLID, 3, "vacuum_vessel"),
+        ],
+        vertical_build=[
+            (L.SOLID, 3),
+            (L.SOLID, 2),
+            (L.GAP, 30),
+            (L.PLASMA, 440),
+            (L.GAP, 30),
+            (L.SOLID, 2),
+            (L.SOLID, 3),
+        ],
+        triangularity=0.6,
+        rotation_angle=90,
+        tank_params={
+            "tank_points": [
+                (270, -160),
+                (270, 160),
+                (380, 310),
+                (630, 310),
+                (630, 120),
+                (700, 120),
+                (700, -120),
+                (630, -120),
+                (630, -310),
+                (380, -310),
+            ],
+            "corner_radius": 0.0,
+        },
+        tank_layers=[(L.SOLID, 2, "tank_wall")],
+        extra_cut_shapes=[pf_coil],
+    )
+
+    assert "central_column" in reactor.names()
+    assert "pf_coil_1" in reactor.names()
+    assert "tank_wall" in reactor.names()
+    for obj, *_ in reactor:
+        assert obj.isValid()
+
+
+def test_arc_tokamak_metadata_and_rotation_start_angle():
+    reactor = paramak.arc_tokamak_from_plasma(
+        radial_build=[
+            (L.GAP, 330),
+            (L.SOLID, 2),
+            (L.GAP, 15),
+            (L.PLASMA, 240),
+            (L.GAP, 15),
+            (L.SOLID, 2, "first_wall"),
+        ],
+        rotation_angle=90,
+        rotation_start_angle=45,
+        colors={"blanket": (0.2, 0.8, 0.3)},
+    )
+
+    build = reactor._tokamak_build
+    assert build["reactor_type"] == "arc_tokamak"
+    assert build["rotation_start_angle"] == 45
+    assert "first_wall" in build["part_2d"]
+    assert "blanket" in build["part_2d"]
+    assert "tank_wall" in build["part_2d"]
+    assert len(build["vacuum_2d"]) >= 1
+    assert build["plasma_2d"] is not None
+
+    blanket_obj = next(obj.moved(loc) for obj, name, loc, _ in reactor if name.endswith("blanket"))
+    bbox = blanket_obj.BoundingBox()
+    assert bbox.xmin < 0 < bbox.xmax
+    assert bbox.ymin > 0
+
+
+def test_arc_tokamak_validation():
+    rb = _base_arc_radial_build()
+    vb = _base_arc_vertical_build()
+
+    with pytest.raises(ValueError, match="Unknown tank_params"):
+        paramak.arc_tokamak(rb, vb, tank_params={"unknown_key": 10})
+
+    with pytest.raises(ValueError, match="blanket_name"):
+        paramak.arc_tokamak(rb, vb, blanket_name="  ")
+
+    with pytest.raises(ValueError, match="inboard radius"):
+        paramak.arc_tokamak(rb, vb, tank_params={"inboard_thickness": 500.0})
+
+    with pytest.raises(ValueError, match="does not enclose"):
+        paramak.arc_tokamak(
+            rb,
+            vb,
+            tank_params={
+                "tank_points": [(350, -100), (350, 100), (500, 100), (500, -100)],
+            },
+        )
+
+    with pytest.raises(ValueError, match="centre column"):
+        paramak.arc_tokamak(
+            radial_build=[
+                (L.GAP, 100),
+                (L.SOLID, 180, "cc"),
+                (L.GAP, 50),
+                (L.SOLID, 2),
+                (L.GAP, 15),
+                (L.PLASMA, 240),
+                (L.GAP, 15),
+                (L.SOLID, 2, "fw"),
+            ],
+            vertical_build=[
+                (L.SOLID, 2),
+                (L.GAP, 30),
+                (L.PLASMA, 440),
+                (L.GAP, 30),
+                (L.SOLID, 2),
+            ],
+            tank_params={"inboard_thickness": 70.0},
+        )

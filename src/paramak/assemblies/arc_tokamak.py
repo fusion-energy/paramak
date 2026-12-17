@@ -1,0 +1,675 @@
+"""Parametric ARC-type tokamak assembly with liquid immersion blanket and outer tank layers."""
+
+from __future__ import annotations
+
+import math
+from typing import Sequence
+
+import cadquery as cq
+
+from OCP.BRepOffsetAPI import BRepOffsetAPI_MakeOffset
+from OCP.GeomAbs import GeomAbs_Arc, GeomAbs_Intersection
+
+from ..utils import (
+    LayerType,
+    get_assembly_names,
+    get_plasma_geometry,
+    resolve_assembly_color,
+    validate_build_lengths,
+    validate_non_negative,
+    validate_plasma_radial_build,
+    validate_positive,
+    validate_rotation_angle,
+    validate_rotation_start_angle,
+    validate_unique_assembly_names,
+    validate_vertical_build_names,
+)
+from ..workplanes.plasma_simplified import plasma_simplified_points
+from .assembly import Assembly
+from .cross_section import moved_part, named_part, profile_face, revolve_cross_section
+from .poloidal import cut_with_shapes
+from .tokamak import (
+    blanket_layer_profiles,
+    center_column_profiles,
+    get_layer_pairs,
+    layer_profile,
+    vertical_build_from_radial_build,
+)
+from .vacuum import VACUUM_NAME, cut_vacuum, vacuum_profile
+
+ARC_TANK_PARAM_KEYS = {
+    "inboard_thickness",
+    "outboard_thickness",
+    "top_thickness",
+    "bottom_thickness",
+    "inboard_flat_fraction",
+    "bulge_depth",
+    "bulge_height_fraction",
+    "shelf_height_fraction",
+    "corner_radius",
+    "tank_points",
+    "neutron_shield_thickness",
+    "neutron_shield_name",
+}
+
+
+def _validate_tank_layers(tank_layers):
+    """Validates and normalizes outer tank shell layer entries."""
+    if tank_layers is None:
+        return []
+    if not isinstance(tank_layers, (list, tuple)):
+        raise TypeError("tank_layers must be a sequence of (LayerType, thickness[, name]) tuples or None.")
+    normalized = []
+    for index, entry in enumerate(tank_layers):
+        if not isinstance(entry, (list, tuple)) or len(entry) not in (2, 3):
+            raise ValueError(
+                f"tank_layers[{index}] must be (LayerType, thickness) or (LayerType, thickness, name), got {entry!r}."
+            )
+        layer_type = entry[0]
+        if layer_type not in (LayerType.SOLID, LayerType.GAP):
+            raise ValueError(
+                f"tank_layers[{index}] LayerType must be LayerType.SOLID or LayerType.GAP, not {layer_type!r}."
+            )
+        validate_positive(entry[1], f"tank_layers[{index}][1]")
+        name = None
+        if len(entry) == 3:
+            if not isinstance(entry[2], str) or not entry[2].strip():
+                raise ValueError(f"tank_layers[{index}][2] must be a non-empty string, not {entry[2]!r}.")
+            name = entry[2]
+        normalized.append((layer_type, float(entry[1]), name))
+    return normalized
+
+
+def _resolve_tank_params(tank_params, minor_radius, r_v_min, r_v_max, z_v_min, z_v_max):
+    """Validates and resolves defaults for tank_params."""
+    if tank_params is None:
+        params_in = {}
+    elif not isinstance(tank_params, dict):
+        raise TypeError(f"tank_params must be a dict or None, not {type(tank_params).__name__}.")
+    else:
+        params_in = tank_params
+
+    unknown = sorted(set(params_in) - ARC_TANK_PARAM_KEYS)
+    if unknown:
+        raise ValueError(
+            f"Unknown tank_params keys: {', '.join(unknown)}. "
+            f"Valid keys are: {', '.join(sorted(ARC_TANK_PARAM_KEYS))}."
+        )
+
+    def _get(key, default):
+        val = params_in.get(key)
+        return default if val is None else val
+
+    tank_points = params_in.get("tank_points")
+    corner_radius = float(_get("corner_radius", 0.0))
+    validate_non_negative(corner_radius, "tank_params['corner_radius']")
+
+    neutron_shield_thickness = float(_get("neutron_shield_thickness", 0.0))
+    validate_non_negative(neutron_shield_thickness, "tank_params['neutron_shield_thickness']")
+    neutron_shield_name = _get("neutron_shield_name", "neutron_shield")
+    if not isinstance(neutron_shield_name, str) or not neutron_shield_name.strip():
+        raise ValueError("tank_params['neutron_shield_name'] must be a non-empty string.")
+
+    if tank_points is not None:
+        if not isinstance(tank_points, (list, tuple)) or len(tank_points) < 3:
+            raise ValueError("tank_params['tank_points'] must be a sequence of at least 3 (R, Z) coordinates.")
+        cleaned_pts = []
+        for idx, pt in enumerate(tank_points):
+            if not isinstance(pt, (list, tuple)) or len(pt) != 2:
+                raise ValueError(f"tank_params['tank_points'][{idx}] must be an (R, Z) tuple.")
+            r_val, z_val = float(pt[0]), float(pt[1])
+            validate_non_negative(r_val, f"tank_params['tank_points'][{idx}][0]")
+            validate_number_safe(z_val, f"tank_params['tank_points'][{idx}][1]")
+            cleaned_pts.append((r_val, z_val))
+        return {
+            "tank_points": cleaned_pts,
+            "corner_radius": corner_radius,
+            "neutron_shield_thickness": neutron_shield_thickness,
+            "neutron_shield_name": neutron_shield_name,
+        }
+
+    default_inboard = min(max(0.35 * minor_radius, 30.0), max(0.75 * r_v_min, 10.0))
+    default_outboard = max(0.85 * minor_radius, 80.0)
+    default_top = max(0.45 * minor_radius, 45.0)
+
+    inboard_thickness = float(_get("inboard_thickness", default_inboard))
+    outboard_thickness = float(_get("outboard_thickness", default_outboard))
+    top_thickness = float(_get("top_thickness", default_top))
+    bottom_thickness = float(_get("bottom_thickness", top_thickness))
+    inboard_flat_fraction = float(_get("inboard_flat_fraction", 0.30))
+    bulge_depth = float(_get("bulge_depth", 0.55 * outboard_thickness))
+    bulge_height_fraction = float(_get("bulge_height_fraction", 0.24))
+    shelf_height_fraction = float(_get("shelf_height_fraction", 0.38))
+
+    for key, val in (
+        ("inboard_thickness", inboard_thickness),
+        ("outboard_thickness", outboard_thickness),
+        ("top_thickness", top_thickness),
+        ("bottom_thickness", bottom_thickness),
+    ):
+        validate_positive(val, f"tank_params[{key!r}]")
+
+    validate_non_negative(bulge_depth, "tank_params['bulge_depth']")
+    if not (0.0 <= inboard_flat_fraction <= 0.80):
+        raise ValueError("tank_params['inboard_flat_fraction'] must be between 0.0 and 0.80.")
+    if not (0.05 <= bulge_height_fraction <= 0.80):
+        raise ValueError("tank_params['bulge_height_fraction'] must be between 0.05 and 0.80.")
+    if not (bulge_height_fraction < shelf_height_fraction <= 0.90):
+        raise ValueError(
+            "tank_params['shelf_height_fraction'] must be greater than bulge_height_fraction and at most 0.90."
+        )
+    if r_v_min - inboard_thickness <= 0:
+        raise ValueError(
+            f"tank_params['inboard_thickness'] ({inboard_thickness:g}) leaves no positive inboard radius "
+            f"(inner conformal vessel starts at R={r_v_min:g})."
+        )
+
+    return {
+        "tank_points": None,
+        "inboard_thickness": inboard_thickness,
+        "outboard_thickness": outboard_thickness,
+        "top_thickness": top_thickness,
+        "bottom_thickness": bottom_thickness,
+        "inboard_flat_fraction": inboard_flat_fraction,
+        "bulge_depth": bulge_depth,
+        "bulge_height_fraction": bulge_height_fraction,
+        "shelf_height_fraction": shelf_height_fraction,
+        "corner_radius": corner_radius,
+        "neutron_shield_thickness": neutron_shield_thickness,
+        "neutron_shield_name": neutron_shield_name,
+    }
+
+
+def validate_number_safe(val, name):
+    if not math.isfinite(val):
+        raise ValueError(f"{name} must be finite, got {val!r}.")
+
+
+def _rounded_closed_face(pts, corner_radius):
+    """Builds an oriented XZ Face from a closed sequence of (R, Z) points with optional arc fillets."""
+    if len(pts) > 1 and math.hypot(pts[0][0] - pts[-1][0], pts[0][1] - pts[-1][1]) < 1e-6:
+        pts = pts[:-1]
+
+    if corner_radius <= 0:
+        face = profile_face([(r, z, "straight") for r, z in [*pts, pts[0]]])
+        return face
+
+    n = len(pts)
+    edges = []
+    start_pt = None
+    cur = None
+    for i in range(n):
+        p0 = cq.Vector(pts[(i - 1) % n][0], 0, pts[(i - 1) % n][1])
+        p1 = cq.Vector(pts[i][0], 0, pts[i][1])
+        p2 = cq.Vector(pts[(i + 1) % n][0], 0, pts[(i + 1) % n][1])
+        v1, v2 = p0 - p1, p2 - p1
+        if v1.Length < 1e-6 or v2.Length < 1e-6:
+            continue
+        u1, u2 = v1.normalized(), v2.normalized()
+        cos_a = max(-0.9999, min(0.9999, u1.dot(u2)))
+        half_ang = 0.5 * math.acos(cos_a)
+        tan_half = math.tan(half_ang)
+        if tan_half < 1e-6 or half_ang > math.pi / 2 - 1e-4:
+            if cur is not None and (p1 - cur).Length > 1e-6:
+                edges.append(cq.Edge.makeLine(cur, p1))
+            if start_pt is None:
+                start_pt = p1
+            cur = p1
+            continue
+        trim = min(corner_radius / tan_half, 0.42 * v1.Length, 0.42 * v2.Length)
+        t1 = p1 + u1 * trim
+        t2 = p1 + u2 * trim
+        bis = (u1 + u2).normalized()
+        eff_r = trim * tan_half
+        mid = p1 + bis * (eff_r / math.sin(half_ang) - eff_r)
+        if cur is not None and (t1 - cur).Length > 1e-6:
+            edges.append(cq.Edge.makeLine(cur, t1))
+        if start_pt is None:
+            start_pt = t1
+        edges.append(cq.Edge.makeThreePointArc(t1, mid, t2))
+        cur = t2
+
+    if start_pt is not None and cur is not None and (start_pt - cur).Length > 1e-6:
+        edges.append(cq.Edge.makeLine(cur, start_pt))
+    face = cq.Face.makeFromWires(cq.Wire.assembleEdges(edges))
+    if face.normalAt().y < 0:
+        face = cq.Face(face.wrapped.Reversed())
+    return face
+
+
+def _offset_closed_face(face, dist, join_type):
+    """Offsets a closed XZ Face outward (to strictly larger area) by dist."""
+    def _faces_from_offset(offset_dist):
+        off = BRepOffsetAPI_MakeOffset(face.wrapped, join_type)
+        off.Perform(offset_dist)
+        wires = cq.Shape(off.Shape()).Wires()
+        return [cq.Face.makeFromWires(w) for w in wires]
+
+    faces_pos = _faces_from_offset(dist)
+    if faces_pos and sum(f.Area() for f in faces_pos) > face.Area():
+        result = faces_pos[0] if len(faces_pos) == 1 else faces_pos[0].fuse(*faces_pos[1:]).clean()
+    else:
+        faces_neg = _faces_from_offset(-dist)
+        if not faces_neg:
+            raise ValueError(f"Failed to offset ARC tank profile outward by {dist:g} cm.")
+        result = faces_neg[0] if len(faces_neg) == 1 else faces_neg[0].fuse(*faces_neg[1:]).clean()
+    if result.normalAt().y < 0:
+        result = cq.Face(result.wrapped.Reversed())
+    return result
+
+
+def _build_arc_tank_points(params, minor_radius, r_v_min, r_v_max, z_v_min, z_v_max, outer_vessel_face):
+    """Generates the ARC-like stepped D-tank inner perimeter points in the XZ plane."""
+    if params["tank_points"] is not None:
+        return params["tank_points"], None
+
+    r_in = r_v_min - params["inboard_thickness"]
+    r_out = r_v_max + params["outboard_thickness"]
+    z_top = z_v_max + params["top_thickness"]
+    z_bot = z_v_min - params["bottom_thickness"]
+
+    z_in_top = params["inboard_flat_fraction"] * z_top
+    z_in_bot = params["inboard_flat_fraction"] * z_bot
+
+    shelf_z_top = params["shelf_height_fraction"] * z_top
+    shelf_z_bot = params["shelf_height_fraction"] * z_bot
+    bulge_z_top = params["bulge_height_fraction"] * z_top
+    bulge_z_bot = params["bulge_height_fraction"] * z_bot
+
+    # Check the outboard extent of the inner vessel at shelf_z_top / shelf_z_bot so a recessed
+    # PF shelf clears the sloped vessel cleanly.
+    upper_vessel = outer_vessel_face.intersect(
+        profile_face([(r_in, shelf_z_top, "straight"), (r_out, shelf_z_top, "straight"), (r_out, z_top, "straight"), (r_in, z_top, "straight"), (r_in, shelf_z_top, "straight")])
+    )
+    lower_vessel = outer_vessel_face.intersect(
+        profile_face([(r_in, z_bot, "straight"), (r_out, z_bot, "straight"), (r_out, shelf_z_bot, "straight"), (r_in, shelf_z_bot, "straight"), (r_in, z_bot, "straight")])
+    )
+    min_shelf_r = max(
+        upper_vessel.BoundingBox().xmax if upper_vessel.Faces() else r_v_max,
+        lower_vessel.BoundingBox().xmax if lower_vessel.Faces() else r_v_max,
+    ) + max(0.08 * minor_radius, 5.0)
+    r_shelf = max(r_out - params["bulge_depth"], min_shelf_r)
+    r_shelf = min(r_shelf, r_out)
+
+    # Find the radius of the top/bottom-most part of the inner conformal vessel
+    # so the tank reaches full vertical clearance above the X-point shoulder.
+    top_slice = outer_vessel_face.intersect(
+        profile_face([
+            (r_in, z_v_max - 2.0, "straight"),
+            (r_out, z_v_max - 2.0, "straight"),
+            (r_out, z_v_max + 2.0, "straight"),
+            (r_in, z_v_max + 2.0, "straight"),
+            (r_in, z_v_max - 2.0, "straight"),
+        ])
+    )
+    bot_slice = outer_vessel_face.intersect(
+        profile_face([
+            (r_in, z_v_min - 2.0, "straight"),
+            (r_out, z_v_min - 2.0, "straight"),
+            (r_out, z_v_min + 2.0, "straight"),
+            (r_in, z_v_min + 2.0, "straight"),
+            (r_in, z_v_min - 2.0, "straight"),
+        ])
+    )
+    r_v_top = top_slice.BoundingBox().xmax if top_slice.Faces() else 0.5 * (r_v_min + r_v_max)
+    r_v_bot = bot_slice.BoundingBox().xmax if bot_slice.Faces() else 0.5 * (r_v_min + r_v_max)
+
+    r_peak_top = min(max(r_v_top + 0.35 * minor_radius, r_in + 0.35 * (r_shelf - r_in)), r_shelf - 0.1 * minor_radius)
+    r_peak_bot = min(max(r_v_bot + 0.35 * minor_radius, r_in + 0.35 * (r_shelf - r_in)), r_shelf - 0.1 * minor_radius)
+    if r_peak_top <= r_in + 1e-3:
+        r_peak_top = 0.5 * (r_in + r_shelf)
+    if r_peak_bot <= r_in + 1e-3:
+        r_peak_bot = 0.5 * (r_in + r_shelf)
+
+    # Faceted inboard-to-top and bottom-to-inboard D-shoulders approximating ARC V3A
+    angles_deg = [0.0, 18.0, 36.0, 54.0, 72.0, 90.0]
+    upper_shoulder = [
+        (
+            r_in + (1.0 - math.cos(math.radians(a))) * (r_peak_top - r_in),
+            z_in_top + math.sin(math.radians(a)) * (z_top - z_in_top),
+        )
+        for a in angles_deg
+    ]
+    lower_shoulder = [
+        (
+            r_in + (1.0 - math.cos(math.radians(a))) * (r_peak_bot - r_in),
+            z_in_bot + math.sin(math.radians(a)) * (z_bot - z_in_bot),
+        )
+        for a in reversed(angles_deg)
+    ]
+
+    z_shelf_corner_top = z_top - 0.02 * (z_top - z_in_top)
+    z_shelf_corner_bot = z_bot - 0.02 * (z_bot - z_in_bot)
+
+    pts = list(upper_shoulder)
+    pts.append((r_shelf, z_shelf_corner_top))
+    if r_out - r_shelf > 1.0:
+        r_bulge_knee = 0.5 * (r_shelf + r_out)
+        pts.extend([
+            (r_shelf, shelf_z_top),
+            (r_bulge_knee, bulge_z_top),
+            (r_out, bulge_z_top),
+            (r_out, bulge_z_bot),
+            (r_bulge_knee, bulge_z_bot),
+            (r_shelf, shelf_z_bot),
+        ])
+    else:
+        pts.extend([(r_out, shelf_z_top), (r_out, shelf_z_bot)])
+    pts.append((r_shelf, z_shelf_corner_bot))
+    pts.extend(lower_shoulder)
+
+    return pts, (r_in, r_peak_top, z_in_bot, z_in_top)
+
+
+def arc_tokamak_from_plasma(
+    radial_build: Sequence[tuple[LayerType, float] | tuple[LayerType, float, str]],
+    elongation: float = 2.0,
+    triangularity: float = 0.55,
+    rotation_angle: float = 180.0,
+    blanket_name: str = "blanket",
+    tank_layers: Sequence[tuple[LayerType, float] | tuple[LayerType, float, str]] | None = (
+        (LayerType.SOLID, 2.0, "tank_wall"),
+    ),
+    tank_params: dict | None = None,
+    extra_cut_shapes: Sequence[cq.Workplane] | None = None,
+    extra_intersect_shapes: Sequence[cq.Workplane] | None = None,
+    colors: dict | None = None,
+    rotation_start_angle: float = 0.0,
+) -> Assembly:
+    """Creates an ARC-type immersion-blanket tokamak from an inner radial build and plasma parameters."""
+    validate_plasma_radial_build(radial_build, "radial_build")
+    validate_build_lengths(radial_build, radial_build, "arc_tokamak_from_plasma()")
+    vertical_build = vertical_build_from_radial_build(radial_build, elongation)
+
+    return arc_tokamak(
+        radial_build=radial_build,
+        vertical_build=vertical_build,
+        triangularity=triangularity,
+        rotation_angle=rotation_angle,
+        blanket_name=blanket_name,
+        tank_layers=tank_layers,
+        tank_params=tank_params,
+        extra_cut_shapes=extra_cut_shapes,
+        extra_intersect_shapes=extra_intersect_shapes,
+        colors=colors,
+        rotation_start_angle=rotation_start_angle,
+    )
+
+
+def arc_tokamak(
+    radial_build: Sequence[tuple[LayerType, float] | tuple[LayerType, float, str]],
+    vertical_build: Sequence[tuple[LayerType, float] | tuple[LayerType, float, str]],
+    triangularity: float = 0.55,
+    rotation_angle: float = 180.0,
+    blanket_name: str = "blanket",
+    tank_layers: Sequence[tuple[LayerType, float] | tuple[LayerType, float, str]] | None = (
+        (LayerType.SOLID, 2.0, "tank_wall"),
+    ),
+    tank_params: dict | None = None,
+    extra_cut_shapes: Sequence[cq.Workplane] | None = None,
+    extra_intersect_shapes: Sequence[cq.Workplane] | None = None,
+    colors: dict | None = None,
+    rotation_start_angle: float = 0.0,
+) -> Assembly:
+    """Creates an ARC-type tokamak assembly with conformal inner vessel layers,
+    a bulk liquid immersion blanket inside a stepped D-tank perimeter, and
+    multi-layer outer tank shells."""
+    if extra_cut_shapes is None:
+        extra_cut_shapes = []
+    if extra_intersect_shapes is None:
+        extra_intersect_shapes = []
+    if colors is None:
+        colors = {}
+
+    if not isinstance(blanket_name, str) or not blanket_name.strip():
+        raise ValueError(f"blanket_name must be a non-empty string, not {blanket_name!r}.")
+
+    validate_plasma_radial_build(radial_build, "radial_build")
+    validate_plasma_radial_build(vertical_build, "vertical_build")
+    validate_build_lengths(radial_build, vertical_build, "arc_tokamak()")
+    validate_vertical_build_names(vertical_build, "arc_tokamak()")
+    validate_rotation_start_angle(rotation_start_angle)
+    validate_rotation_angle(rotation_angle)
+
+    normalized_tank_layers = _validate_tank_layers(tank_layers)
+    major_radius, minor_radius, elongation = get_plasma_geometry(radial_build, vertical_build)
+
+    column_profiles = center_column_profiles(radial_build, vertical_build)
+    inner_pairs = get_layer_pairs(radial_build, vertical_build, len(column_profiles))
+    inner_profiles = blanket_layer_profiles(
+        radial_build=radial_build,
+        vertical_build=vertical_build,
+        minor_radius=minor_radius,
+        major_radius=major_radius,
+        triangularity=triangularity,
+        elongation=elongation,
+        layer_count=len(column_profiles),
+    )
+
+    if not inner_profiles:
+        raise ValueError("radial_build must contain at least one LayerType.SOLID layer after the plasma.")
+
+    outer_ring_faces = inner_profiles[-1][1]
+    outer_ring = (
+        outer_ring_faces[0]
+        if len(outer_ring_faces) == 1
+        else outer_ring_faces[0].fuse(*outer_ring_faces[1:]).clean()
+    )
+    outer_conformal_face = cq.Face.makeFromWires(outer_ring.outerWire())
+    if outer_conformal_face.normalAt().y < 0:
+        outer_conformal_face = cq.Face(outer_conformal_face.wrapped.Reversed())
+    conformal_bbox = outer_conformal_face.BoundingBox()
+
+    params = _resolve_tank_params(
+        tank_params,
+        minor_radius,
+        conformal_bbox.xmin,
+        conformal_bbox.xmax,
+        conformal_bbox.zmin,
+        conformal_bbox.zmax,
+    )
+    tank_pts, inboard_ref = _build_arc_tank_points(
+        params,
+        minor_radius,
+        conformal_bbox.xmin,
+        conformal_bbox.xmax,
+        conformal_bbox.zmin,
+        conformal_bbox.zmax,
+        outer_conformal_face,
+    )
+    tank_inner_face = _rounded_closed_face(tank_pts, params["corner_radius"])
+
+    uncovered = outer_conformal_face.cut(tank_inner_face).Faces()
+    if sum(f.Area() for f in uncovered) > 1e-4:
+        raise ValueError(
+            "The ARC tank outer boundary does not enclose all inner conformal layers; "
+            "increase tank thicknesses or adjust tank_params['tank_points']."
+        )
+
+    bulk_faces = [f for f in tank_inner_face.cut(outer_conformal_face).Faces() if f.Area() > 1e-4]
+    if not bulk_faces:
+        raise ValueError("The bulk ARC blanket region has zero cross-sectional area.")
+
+    tank_layer_profiles = []
+    join_type = GeomAbs_Intersection if params["corner_radius"] == 0.0 else GeomAbs_Arc
+
+    shield_t = params["neutron_shield_thickness"]
+    shield_faces = []
+    if shield_t > 0:
+        # Carve inboard neutron shield along the inboard side of the bulk tank.
+        shield_r_limit = (
+            inboard_ref[0] + shield_t
+            if inboard_ref is not None
+            else tank_inner_face.BoundingBox().xmin + shield_t
+        )
+        tb = tank_inner_face.BoundingBox()
+        cap_r = min(shield_r_limit, conformal_bbox.xmin - 1.0)
+        if cap_r > tb.xmin + 1e-3:
+            shield_box = profile_face([
+                (tb.xmin - 5.0, tb.zmin - 5.0, "straight"),
+                (cap_r, tb.zmin - 5.0, "straight"),
+                (cap_r, tb.zmax + 5.0, "straight"),
+                (tb.xmin - 5.0, tb.zmax + 5.0, "straight"),
+                (tb.xmin - 5.0, tb.zmin - 5.0, "straight"),
+            ])
+            bulk_comp = cq.Compound.makeCompound(bulk_faces)
+            shield_faces = [f for f in bulk_comp.intersect(shield_box).Faces() if f.Area() > 1e-4]
+            if shield_faces:
+                bulk_faces = [f for f in bulk_comp.cut(cq.Compound.makeCompound(shield_faces)).Faces() if f.Area() > 1e-4]
+
+    if shield_faces:
+        tank_layer_profiles.append((params["neutron_shield_name"], shield_faces, params["neutron_shield_name"]))
+    tank_layer_profiles.append((blanket_name, bulk_faces, blanket_name))
+
+    cumulative_outer = 0.0
+    prev_outer_face = tank_inner_face
+    outer_layer_index = 0
+    for layer_type, thickness, custom_name in normalized_tank_layers:
+        next_dist = cumulative_outer + thickness
+        next_face = _offset_closed_face(tank_inner_face, next_dist, join_type)
+        if layer_type == LayerType.SOLID:
+            outer_layer_index += 1
+            layer_name = custom_name or f"tank_layer_{outer_layer_index}"
+            shell_faces = [f for f in next_face.cut(prev_outer_face).Faces() if f.Area() > 1e-4]
+            if not shell_faces:
+                raise ValueError(f"Outer tank layer {layer_name!r} has zero cross-sectional area.")
+            tank_layer_profiles.append((layer_name, shell_faces, layer_name))
+        cumulative_outer = next_dist
+        prev_outer_face = next_face
+
+    # Ensure no tank/outer layer overlaps any centre-column cylinder
+    if column_profiles:
+        col_comp = cq.Compound.makeCompound([f for _, faces in column_profiles for f in faces])
+        outer_shell_faces = [f for _, faces, _ in tank_layer_profiles for f in faces]
+        if sum(f.Area() for f in cq.Compound.makeCompound(outer_shell_faces).intersect(col_comp).Faces()) > 1e-4:
+            raise ValueError(
+                "The ARC tank or outer tank layers overlap the centre column cylinders; "
+                "reduce inboard_thickness or outer tank_layers thicknesses, or increase the inboard gap."
+            )
+
+    plasma_profile = profile_face(
+        plasma_simplified_points(
+            major_radius=major_radius, minor_radius=minor_radius, elongation=elongation, triangularity=triangularity
+        )
+    )
+    first_wall = next(pair for pair in inner_pairs if pair["type"] == LayerType.SOLID)
+    vacuum_2d = vacuum_profile(
+        [plasma_profile], layer_profile(first_wall, minor_radius, major_radius, triangularity, elongation)
+    )
+
+    all_blanket_profiles = [*inner_profiles, *tank_layer_profiles]
+    profiles = (
+        [faces for _, faces in column_profiles]
+        + [faces for _, faces, _ in all_blanket_profiles]
+        + [[plasma_profile], vacuum_2d]
+    )
+    solids = revolve_cross_section(dict(enumerate(profiles)), rotation_angle)
+
+    inner_radial_build = [named_part(solids[index], name) for index, (name, _) in enumerate(column_profiles)]
+    blanket_layers = [
+        named_part(solids[len(column_profiles) + index], name, layer_name)
+        for index, (name, _, layer_name) in enumerate(all_blanket_profiles)
+    ]
+    plasma = named_part(solids[len(profiles) - 2], "plasma")
+    vacuum = named_part(solids[len(profiles) - 1], VACUUM_NAME)
+
+    rotation = cq.Location(cq.Vector(0, 0, 0), cq.Vector(0, 0, 1), rotation_start_angle)
+    plasma = moved_part(plasma, rotation)
+    vacuum = moved_part(vacuum, rotation)
+    inner_radial_build = [moved_part(entry, rotation) for entry in inner_radial_build]
+    blanket_layers = [moved_part(entry, rotation) for entry in blanket_layers]
+
+    cut_names, intersect_names, layer_names = get_assembly_names(
+        extra_cut_shapes, extra_intersect_shapes, inner_radial_build, blanket_layers
+    )
+    validate_unique_assembly_names([*cut_names, *intersect_names, *layer_names, "plasma", VACUUM_NAME], "arc_tokamak()")
+
+    my_assembly = Assembly()
+
+    for entry, name in zip(extra_cut_shapes, cut_names):
+        if not isinstance(entry, cq.Workplane):
+            raise TypeError(f"extra_cut_shapes should only contain cadquery Workplanes, not {type(entry)}")
+        my_assembly.add(entry, name=name, color=cq.Color(*resolve_assembly_color(name, None, colors)))
+
+    if len(extra_intersect_shapes) > 0:
+        all_parts = inner_radial_build + blanket_layers
+        reactor_compound = all_parts[0]
+        for entry in all_parts[1:]:
+            reactor_compound = reactor_compound.union(entry)
+        for index, (entry, name) in enumerate(zip(extra_intersect_shapes, intersect_names)):
+            reactor_entry_intersection = cut_with_shapes(
+                entry.intersect(reactor_compound), [*extra_cut_shapes, *extra_intersect_shapes[:index]]
+            )
+            my_assembly.add(
+                reactor_entry_intersection, name=name, color=cq.Color(*resolve_assembly_color(name, None, colors))
+            )
+
+    layer_name_to_pair_index = {
+        pair["name"]: index for index, pair in enumerate(inner_pairs) if pair["type"] == LayerType.SOLID
+    }
+    tank_pair_offset = len(inner_pairs)
+    for t_idx, (t_name, _, _) in enumerate(tank_layer_profiles):
+        layer_name_to_pair_index[t_name] = tank_pair_offset + t_idx
+
+    column_name_set = {name for name, _ in column_profiles}
+    center_column_names = set()
+    protected_names = set(cut_names) | set(intersect_names) | {"plasma", VACUUM_NAME}
+    part_pair_indices = {}
+    part_2d = {}
+    track_2d = not extra_cut_shapes and not extra_intersect_shapes
+
+    cutters = extra_cut_shapes + extra_intersect_shapes
+    radial_layer_names = []
+    for index, (entry, name) in enumerate(zip(inner_radial_build + blanket_layers, layer_names)):
+        radial_layer_name = getattr(entry, "layer_name", name)
+        if radial_layer_name not in radial_layer_names:
+            radial_layer_names.append(radial_layer_name)
+        color = resolve_assembly_color(
+            name, radial_layer_names.index(radial_layer_name), colors, layer_name=radial_layer_name
+        )
+        for cutter in cutters:
+            entry = entry.cut(cutter)
+        existing_names = set(my_assembly.objects)
+        my_assembly._add_split_solids(entry, name=name, color=cq.Color(*color), number_by_position=True)
+        added_names = set(my_assembly.objects) - existing_names
+        if name in column_name_set:
+            center_column_names.update(added_names)
+            protected_names.update(added_names)
+        else:
+            pair_index = layer_name_to_pair_index[radial_layer_name]
+            for added_name in added_names:
+                part_pair_indices[added_name] = pair_index
+            if track_2d and len(added_names) == 1:
+                blanket_index = index - len(inner_radial_build)
+                part_2d[next(iter(added_names))] = list(all_blanket_profiles[blanket_index][1])
+
+    my_assembly.add(plasma, name="plasma", color=cq.Color(*resolve_assembly_color("plasma", None, colors)))
+    vacuum = named_part(cut_vacuum(vacuum.vals(), extra_cut_shapes, plasma), VACUUM_NAME)
+    my_assembly.add(vacuum, name=VACUUM_NAME, color=cq.Color(*resolve_assembly_color(VACUUM_NAME, None, colors)))
+
+    my_assembly.elongation = elongation
+    my_assembly.triangularity = triangularity
+    my_assembly.major_radius = major_radius
+    my_assembly.minor_radius = minor_radius
+    my_assembly._tokamak_build = {
+        "reactor_type": "arc_tokamak",
+        "radial_build": list(radial_build),
+        "vertical_build": list(vertical_build),
+        "triangularity": triangularity,
+        "elongation": elongation,
+        "major_radius": major_radius,
+        "minor_radius": minor_radius,
+        "rotation_angle": rotation_angle,
+        "rotation_start_angle": rotation_start_angle,
+        "layer_count": len(column_profiles),
+        "center_column_names": center_column_names,
+        "protected_names": protected_names,
+        "divertor_names": set(),
+        "part_pair_indices": part_pair_indices,
+        "part_2d": part_2d,
+        "vacuum_2d": list(vacuum_2d),
+        "plasma_2d": plasma_profile,
+        "extra_cut_shapes": list(extra_cut_shapes),
+    }
+
+    return my_assembly
