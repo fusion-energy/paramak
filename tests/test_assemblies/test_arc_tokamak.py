@@ -772,7 +772,7 @@ def test_arc_tokamak_outboard_corner_chamfer_stepped_and_unbulged(tmp_path):
             "outboard_thickness": 120.0,
             "top_thickness": 140.0,
             "bulge_depth": 0.0,
-            "outboard_corner_chamfer": 160.0,
+            "outboard_corner_chamfer": (140.0, 60.0),
             "corner_radius": 10.0,
             "neutron_shield_thickness": 30.0,
             "neutron_shield_poloidal_start": -45.0,
@@ -781,6 +781,36 @@ def test_arc_tokamak_outboard_corner_chamfer_stepped_and_unbulged(tmp_path):
     )
     assert unbulged_reactor._tokamak_build["part_2d"]["neutron_shield"][0].isValid()
     _assert_zero_imprint_overlaps(unbulged_reactor)
+
+    angled_stepped = paramak.arc_tokamak(
+        radial_build=_base_arc_radial_build(),
+        vertical_build=_base_arc_vertical_build(),
+        triangularity=0.6,
+        rotation_angle=90,
+        tank_params={
+            "inboard_thickness": 80.0,
+            "outboard_thickness": 120.0,
+            "top_thickness": 140.0,
+            "bulge_depth": 180.0,
+            "shelf_height_fraction": 0.55,
+            "outboard_corner_chamfer": (110.0, 60.0),
+        },
+    )
+    angled_2d = angled_stepped._tokamak_build["part_2d"]["blanket"][0]
+    assert angled_2d.isValid()
+    angled_z_mid = angled_2d.intersect(
+        paramak.assemblies.cross_section.rectangle_face(
+            bb.xmax - 1.0, bb.xmax + 1.0, -bb.zmax, bb.zmax
+        )
+    ).BoundingBox().zmax
+    sym_z_mid = blanket_2d.intersect(
+        paramak.assemblies.cross_section.rectangle_face(
+            bb.xmax - 1.0, bb.xmax + 1.0, -bb.zmax, bb.zmax
+        )
+    ).BoundingBox().zmax
+    # Steeper 60-degree angle drops further down the vertical outboard wall than 45 degrees
+    assert angled_z_mid < sym_z_mid - 40.0
+    _assert_zero_imprint_overlaps(angled_stepped)
 
     step_path = tmp_path / "arc_chamfered_outboard.step"
     unbulged_reactor.export(str(step_path))
@@ -803,10 +833,22 @@ def test_arc_tokamak_outboard_corner_chamfer_validation():
             tank_params={"outboard_corner_chamfer": -10.0},
         )
 
-    with pytest.raises(ValueError, match="must be a non-negative number"):
+    with pytest.raises(ValueError, match="strictly between 0 and 90 degrees"):
         paramak.arc_tokamak(
             **common,
-            tank_params={"outboard_corner_chamfer": (100.0, 120.0)},
+            tank_params={"outboard_corner_chamfer": (100.0, 90.0)},
+        )
+
+    with pytest.raises(ValueError, match="strictly between 0 and 90 degrees"):
+        paramak.arc_tokamak(
+            **common,
+            tank_params={"outboard_corner_chamfer": (100.0, 0.0)},
+        )
+
+    with pytest.raises(ValueError, match=r"\(distance, angle_deg\) pair"):
+        paramak.arc_tokamak(
+            **common,
+            tank_params={"outboard_corner_chamfer": (10.0, 20.0, 30.0)},
         )
 
     with pytest.warns(UserWarning, match="was clamped"):
@@ -815,10 +857,10 @@ def test_arc_tokamak_outboard_corner_chamfer_validation():
             tank_params={"bulge_depth": 50.0, "outboard_corner_chamfer": 80.0},
         )
 
-    with pytest.raises(ValueError, match="exceeds half the outboard bulge height"):
+    with pytest.raises(ValueError, match="vertical drop exceeds half the outboard bulge height"):
         paramak.arc_tokamak(
             **common,
-            tank_params={"bulge_depth": 180.0, "outboard_corner_chamfer": 500.0},
+            tank_params={"bulge_depth": 180.0, "outboard_corner_chamfer": (100.0, 80.0)},
         )
 
     with pytest.raises(ValueError, match="leaves no radial space"):
