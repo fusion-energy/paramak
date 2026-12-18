@@ -338,6 +338,61 @@ ARC Tokamak with chamfered outboard tank corners
     )
 
 
+ARC Tokamak with inboard and outboard tank chamfers
+-------------------------------------------------
+
+- Combining ``inboard_corner_chamfer`` and ``outboard_corner_chamfer`` replaces the curved inboard D-shoulders and rectangular outboard bulge corners with straight diagonal chamfers on both sides while keeping upper/lower PF coil shelves intact. Here the tapered inboard neutron shield also uses ``neutron_shield_min_thickness`` so it keeps at least ``12`` cm thickness all the way to the chamfered ends.
+
+.. cadquery::
+    :select: result
+    :width: 100%
+    :height: 600px
+
+    import paramak
+
+    result = paramak.arc_tokamak_from_plasma(
+        radial_build=[
+            (paramak.LayerType.GAP, 85),
+            (paramak.LayerType.SOLID, 60, "central_column"),
+            (paramak.LayerType.SOLID, 80, "tf coil"),
+            (paramak.LayerType.GAP, 100),
+            (paramak.LayerType.SOLID, 3),
+            (paramak.LayerType.SOLID, 3),
+            (paramak.LayerType.SOLID, 2),
+            (paramak.LayerType.SOLID, 2),
+            (paramak.LayerType.GAP, 10),
+            (paramak.LayerType.PLASMA, 240),
+            (paramak.LayerType.GAP, 10),
+            (paramak.LayerType.SOLID, 2, "first_wall"),
+            (paramak.LayerType.SOLID, 2, "inner_vessel"),
+            (paramak.LayerType.SOLID, 3, "flibe_channel"),
+            (paramak.LayerType.SOLID, 3, "outer_vessel"),
+        ],
+        elongation=1.85,
+        triangularity=0.6,
+        rotation_angle=180,
+        blanket_name="flibe_blanket",
+        tank_params={
+            "inboard_thickness": 80.0,
+            "outboard_thickness": 120.0,
+            "top_thickness": 140.0,
+            "bulge_depth": 180.0,
+            "shelf_height_fraction": 0.55,
+            "inboard_corner_chamfer": (140.0, 55.0),
+            "outboard_corner_chamfer": (110.0, 50.0),
+            "corner_radius": 8.0,
+            "neutron_shield_thickness": 50.0,
+            "neutron_shield_min_thickness": 12.0,
+            "neutron_shield_taper": 4.0,
+            "neutron_shield_flibe_gap": 10.0,
+        },
+        tank_layers=[
+            (paramak.LayerType.SOLID, 2, "tank_wall"),
+            (paramak.LayerType.SOLID, 8, "outer_shield"),
+        ],
+    )
+
+
 Tank parameters (``tank_params``)
 --------------------------------
 
