@@ -246,4 +246,4 @@ All keys inside ``tank_params`` are optional:
 - ``neutron_shield_flibe_gap`` (cm >= 0 or ``None``): explicit FLiBe clearance preserved between the outer conformal vessel and the neutron shield (defaults to ``None``, adaptive ``2–15`` cm gap).
 - ``neutron_shield_taper`` (float >= 0): axial falloff exponent controlling how rapidly the neutron shield thins away from the midplane (default ``3.0``).
 - ``neutron_shield_vertical_fraction`` (0.0 < val <= 1.0): fraction of the upper/lower inboard tank half-height spanned by the neutron shield (default ``1.0``).
-- ``tank_points``: optional sequence of ``(R, Z)`` tuples defining a custom closed inner tank perimeter instead of the default stepped D-tank.
+- ``tank_points``: optional sequence of ``(R, Z)`` tuples defining a custom closed inner tank perimeter instead of the default stepped D-tank. The neutron shield is then a full height slab, and the stepped D-tank keys above plus ``neutron_shield_taper`` and ``neutron_shield_vertical_fraction`` can not be combined with it.

@@ -58,6 +58,22 @@ ARC_TANK_PARAM_KEYS = {
     "neutron_shield_vertical_fraction",
 }
 
+# keys that shape the stepped D-tank and its tapered neutron shield, which have no
+# effect when a custom tank_points perimeter is given
+ARC_STEPPED_TANK_ONLY_KEYS = {
+    "inboard_thickness",
+    "outboard_thickness",
+    "top_thickness",
+    "bottom_thickness",
+    "inboard_flat_fraction",
+    "bulge_depth",
+    "bulge_height_fraction",
+    "shelf_height_fraction",
+    "top_slope_fraction",
+    "neutron_shield_taper",
+    "neutron_shield_vertical_fraction",
+}
+
 
 def _validate_tank_layers(tank_layers):
     """Validates and normalizes outer tank shell layer entries."""
@@ -127,6 +143,12 @@ def _resolve_tank_params(tank_params, minor_radius, r_v_min, r_v_max, z_v_min, z
         raise ValueError("tank_params['neutron_shield_vertical_fraction'] must be in (0.0, 1.0].")
 
     if tank_points is not None:
+        unused = sorted(key for key in ARC_STEPPED_TANK_ONLY_KEYS if params_in.get(key) is not None)
+        if unused:
+            raise ValueError(
+                "tank_params['tank_points'] replaces the stepped D-tank, so these keys would have no "
+                f"effect and can not be combined with it: {', '.join(unused)}."
+            )
         if not isinstance(tank_points, (list, tuple)) or len(tank_points) < 3:
             raise ValueError("tank_params['tank_points'] must be a sequence of at least 3 (R, Z) coordinates.")
         cleaned_pts = []
@@ -707,6 +729,9 @@ def arc_tokamak(
               shield (default ``1.0``).
             - ``tank_points`` (sequence of ``(R, Z)``): optional custom closed
               polygon overriding the parameterized stepped D-tank perimeter.
+              The neutron shield is then a full height slab, and the stepped
+              D-tank keys above plus ``neutron_shield_taper`` and
+              ``neutron_shield_vertical_fraction`` can not be combined with it.
         extra_cut_shapes: optional sequence of CadQuery workplanes included in
             the assembly and cut from overlapping core layers and vacuum.
         extra_intersect_shapes: optional sequence of CadQuery workplanes

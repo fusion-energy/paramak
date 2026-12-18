@@ -428,3 +428,15 @@ def test_arc_tokamak_neutron_shield_peaks_near_midplane_for_asymmetric_tank():
         return box.xmax - box.xmin
 
     assert width_at(0.0) > width_at(60.0)
+
+
+def test_arc_tokamak_tank_points_rejects_stepped_tank_keys():
+    with pytest.raises(ValueError, match="top_thickness"):
+        paramak.arc_tokamak(
+            _base_arc_radial_build(),
+            _base_arc_vertical_build(),
+            tank_params={
+                "tank_points": [(270, -320), (270, 320), (700, 320), (700, -320)],
+                "top_thickness": 100.0,
+            },
+        )
