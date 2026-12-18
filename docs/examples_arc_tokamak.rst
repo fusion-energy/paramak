@@ -296,6 +296,7 @@ All keys inside ``tank_params`` are optional:
 - ``bulge_height_fraction`` (0.05–0.80): half-height fraction spanned by the flat outboard midplane bulge (default ``0.24``).
 - ``shelf_height_fraction`` (``bulge_height_fraction``–0.90): half-height fraction where the sloped transition meets the recessed upper/lower PF shelf wall (default ``0.38``).
 - ``top_slope_fraction`` (0.0–1.0): downward slope drop at the outer upper/lower shelf corners relative to the D-shoulder vertical span (default ``0.02``).
+- ``outboard_corner_chamfer`` (cm >= 0 or ``(r_cm, z_cm)``): optional diagonal chamfer clipping the upper and lower outboard tank corners (``(r_cm, z_cm)`` sets independent setback distances along the roof and vertical outboard wall). When > 0, replaces the stepped midplane bulge with direct diagonal outboard slopes.
 - ``corner_radius`` (cm >= 0): optional fillet radius applied to tank vertices and propagated through outer ``tank_layers`` (default ``0.0``).
 - ``neutron_shield_thickness`` (cm >= 0): thickness of the neutron shield (default ``0.0``, disabled). By default on the inboard stepped D-tank, thickness peaks at the midplane and tapers smoothly toward zero at the upper and lower edges while keeping a FLiBe clearance around ``outer_vessel``. Set ``neutron_shield_uniform=True`` or supply ``neutron_shield_poloidal_start`` / ``neutron_shield_poloidal_end`` for a uniform-thickness wall-lining or poloidally bounded shield.
 - ``neutron_shield_name`` (str): assembly part name for the neutron shield (default ``"neutron_shield"``).
