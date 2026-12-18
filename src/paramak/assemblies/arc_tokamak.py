@@ -510,6 +510,20 @@ def _build_inboard_neutron_shield(
 
     z_bot, z_top = dense_chain[0][1], dense_chain[-1][1]
     taper = params["neutron_shield_taper"]
+    ray_length = tb.xmax - tb.xmin
+
+    def _wall_inset(point, nr, nz):
+        """Distance along the inward normal from a perimeter point to the tank wall.
+        It is zero on straight walls and positive at vertices rounded by corner_radius,
+        where the fillet arc sits inside the unrounded perimeter point."""
+        if params["corner_radius"] <= 0:
+            return 0.0
+        start = cq.Vector(point[0], 0, point[1])
+        ray = cq.Edge.makeLine(start, start + cq.Vector(nr, 0, nz) * ray_length)
+        vertices = tank_inner_face.intersect(ray).Vertices()
+        if not vertices:
+            return 0.0
+        return min((vertex.Center() - start).Length for vertex in vertices)
 
     right_pts = []
     for idx in range(1, len(dense_chain) - 1):
@@ -524,7 +538,10 @@ def _build_inboard_neutron_shield(
         half_span = max(z_top - z_mid, 1e-6) if p_cur[1] >= z_mid else max(z_mid - z_bot, 1e-6)
         u = min(1.0, abs(p_cur[1] - z_mid) / half_span)
         t_local = shield_t * math.exp(-taper * u * u) * max(0.0, 1.0 - u * u)
-        right_pts.append((p_cur[0] + t_local * nr, p_cur[1] + t_local * nz))
+        # measure the thickness from the (possibly filleted) wall, otherwise a fillet
+        # deeper than the thin tapered shield cuts it into separate sliver solids
+        offset = _wall_inset(p_cur, nr, nz) + t_local
+        right_pts.append((p_cur[0] + offset * nr, p_cur[1] + offset * nz))
 
     poly = [dense_chain[0], *right_pts, dense_chain[-1], *reversed(dense_chain[:-1])]
     shield_raw = profile_face([(r, z, "straight") for r, z in [*poly, poly[0]]])

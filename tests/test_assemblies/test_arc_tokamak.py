@@ -396,3 +396,14 @@ def test_arc_tokamak_fillets_on_straight_tank_vertices():
         },
     )
     assert "blanket" in reactor.names()
+
+
+def test_arc_tokamak_filleted_neutron_shield_is_one_solid():
+    reactor = paramak.arc_tokamak(
+        _base_arc_radial_build(),
+        _base_arc_vertical_build(),
+        rotation_angle=90,
+        tank_params={"inboard_thickness": 80.0, "corner_radius": 30.0, "neutron_shield_thickness": 60.0},
+    )
+    assert "neutron_shield" in reactor.names()
+    assert "neutron_shield_1" not in reactor.names()
