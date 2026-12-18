@@ -246,32 +246,12 @@ def _resolve_tank_params(tank_params, minor_radius, r_v_min, r_v_max, z_v_min, z
     shelf_height_fraction = float(_get("shelf_height_fraction", 0.38))
     top_slope_fraction = float(_get("top_slope_fraction", 0.02))
     raw_chamfer = params_in.get("outboard_corner_chamfer")
-    outboard_corner_chamfer = None
+    outboard_corner_chamfer = 0.0
     if raw_chamfer is not None:
-        if isinstance(raw_chamfer, (int, float)) and not isinstance(raw_chamfer, bool):
-            c_val = float(raw_chamfer)
-            validate_non_negative(c_val, "tank_params['outboard_corner_chamfer']")
-            if c_val > 0.0:
-                outboard_corner_chamfer = (c_val, c_val)
-        elif (
-            isinstance(raw_chamfer, (list, tuple))
-            and len(raw_chamfer) == 2
-            and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in raw_chamfer)
-        ):
-            r_c, z_c = float(raw_chamfer[0]), float(raw_chamfer[1])
-            validate_non_negative(r_c, "tank_params['outboard_corner_chamfer'][0]")
-            validate_non_negative(z_c, "tank_params['outboard_corner_chamfer'][1]")
-            if r_c > 0.0 or z_c > 0.0:
-                if r_c == 0.0 or z_c == 0.0:
-                    raise ValueError(
-                        "tank_params['outboard_corner_chamfer'] (r_cm, z_cm) values must both be > 0 "
-                        "(or both 0 to disable)."
-                    )
-                outboard_corner_chamfer = (r_c, z_c)
-        else:
-            raise ValueError(
-                "tank_params['outboard_corner_chamfer'] must be a non-negative number or an (r_cm, z_cm) pair."
-            )
+        if isinstance(raw_chamfer, bool) or not isinstance(raw_chamfer, (int, float)):
+            raise ValueError("tank_params['outboard_corner_chamfer'] must be a non-negative number.")
+        outboard_corner_chamfer = float(raw_chamfer)
+        validate_non_negative(outboard_corner_chamfer, "tank_params['outboard_corner_chamfer']")
 
     for key, val in (
         ("inboard_thickness", inboard_thickness),
@@ -447,7 +427,7 @@ def _build_arc_tank_points(params, minor_radius, r_v_min, r_v_max, z_v_min, z_v_
     z_in_top = params["inboard_flat_fraction"] * z_top
     z_in_bot = params["inboard_flat_fraction"] * z_bot
 
-    chamfer = params.get("outboard_corner_chamfer")
+    chamfer = params.get("outboard_corner_chamfer", 0.0)
     shelf_z_top = params["shelf_height_fraction"] * z_top
     shelf_z_bot = params["shelf_height_fraction"] * z_bot
     bulge_z_top = params["bulge_height_fraction"] * z_top
@@ -531,23 +511,23 @@ def _build_arc_tank_points(params, minor_radius, r_v_min, r_v_max, z_v_min, z_v_
         )
 
     pts = list(upper_shoulder)
-    if chamfer is not None and r_out - r_shelf > 1.0:
+    if chamfer > 0.0 and r_out - r_shelf > 1.0:
         # Clip the 2 protruding outboard corners of the midplane bulge while keeping PF shelves
-        r_chamfer, z_chamfer = chamfer
         overhang = r_out - r_shelf
+        r_chamfer = chamfer
         if r_chamfer > overhang + 1e-6:
             warnings.warn(
-                f"tank_params['outboard_corner_chamfer'] radial setback ({r_chamfer:g} cm) was clamped to "
+                f"tank_params['outboard_corner_chamfer'] ({r_chamfer:g} cm) radial setback was clamped to "
                 f"{overhang:g} cm to fit the outboard bulge overhang.",
                 UserWarning,
                 stacklevel=3,
             )
             r_chamfer = overhang
-        z_out_top = shelf_z_top - z_chamfer
-        z_out_bot = shelf_z_bot + z_chamfer
+        z_out_top = shelf_z_top - chamfer
+        z_out_bot = shelf_z_bot + chamfer
         if z_out_top < z_out_bot - 1e-6:
             raise ValueError(
-                "tank_params['outboard_corner_chamfer'] vertical chamfer exceeds the outboard bulge height."
+                "tank_params['outboard_corner_chamfer'] exceeds half the outboard bulge height."
             )
         r_chamfer_start = r_out - r_chamfer
         pts.extend([
@@ -560,17 +540,16 @@ def _build_arc_tank_points(params, minor_radius, r_v_min, r_v_max, z_v_min, z_v_
             (r_shelf, shelf_z_bot),
             (r_shelf, z_shelf_corner_bot),
         ])
-    elif chamfer is not None:
+    elif chamfer > 0.0:
         # No stepped PF shelf (bulge_depth == 0): clip the 2 upper/lower outboard tank corners
-        r_chamfer, z_chamfer = chamfer
-        r_roof_outer = r_out - r_chamfer
+        r_roof_outer = r_out - chamfer
         if r_roof_outer <= r_peak_top + 1e-3:
             raise ValueError("tank_params['outboard_corner_chamfer'] leaves no radial space for the top/bottom tank roof.")
-        z_out_top = z_shelf_corner_top - z_chamfer
-        z_out_bot = z_shelf_corner_bot + z_chamfer
+        z_out_top = z_shelf_corner_top - chamfer
+        z_out_bot = z_shelf_corner_bot + chamfer
         if z_out_top < z_out_bot - 1e-6:
             raise ValueError(
-                "tank_params['outboard_corner_chamfer'] vertical chamfer exceeds the outboard tank height."
+                "tank_params['outboard_corner_chamfer'] exceeds half the outboard tank height."
             )
         t_top = (r_roof_outer - r_peak_top) / max(r_out - r_peak_top, 1e-9)
         t_bot = (r_roof_outer - r_peak_bot) / max(r_out - r_peak_bot, 1e-9)
@@ -1026,12 +1005,11 @@ def arc_tokamak(
             - ``top_slope_fraction`` (0.0–1.0): downward slope drop at the outer
               upper/lower shelf corners relative to the D-shoulder vertical span
               (default ``0.02``).
-            - ``outboard_corner_chamfer`` (float >= 0 or ``(r_cm, z_cm)``):
-              optional diagonal chamfer (cm, or ``(r_cm, z_cm)`` setback
-              distances) clipping the two protruding outboard corners of the
-              midplane bulge while preserving upper/lower PF coil shelves (or
-              clipping the upper/lower outboard tank corners when
-              ``bulge_depth == 0``).
+            - ``outboard_corner_chamfer`` (float >= 0): optional symmetric 45-degree
+              diagonal chamfer (cm, default ``0.0``) clipping the two protruding
+              outboard corners of the midplane bulge while preserving
+              upper/lower PF coil shelves (or clipping the upper/lower outboard
+              tank corners when ``bulge_depth == 0``).
             - ``corner_radius`` (float >= 0): fillet radius on tank corners (cm).
             - ``neutron_shield_thickness`` (float >= 0): midplane radial
               thickness (cm) of the tapered inboard neutron shield (default ``0.0``).

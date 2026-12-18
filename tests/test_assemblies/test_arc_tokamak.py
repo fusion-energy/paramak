@@ -728,7 +728,7 @@ def test_arc_tokamak_neutron_shield_poloidal_validation():
         )
 
 
-def test_arc_tokamak_outboard_corner_chamfer_scalar_and_tuple(tmp_path):
+def test_arc_tokamak_outboard_corner_chamfer_stepped_and_unbulged(tmp_path):
     stepped_reactor = paramak.arc_tokamak(
         radial_build=_base_arc_radial_build(),
         vertical_build=_base_arc_vertical_build(),
@@ -772,7 +772,7 @@ def test_arc_tokamak_outboard_corner_chamfer_scalar_and_tuple(tmp_path):
             "outboard_thickness": 120.0,
             "top_thickness": 140.0,
             "bulge_depth": 0.0,
-            "outboard_corner_chamfer": (160.0, 220.0),
+            "outboard_corner_chamfer": 160.0,
             "corner_radius": 10.0,
             "neutron_shield_thickness": 30.0,
             "neutron_shield_poloidal_start": -45.0,
@@ -803,34 +803,28 @@ def test_arc_tokamak_outboard_corner_chamfer_validation():
             tank_params={"outboard_corner_chamfer": -10.0},
         )
 
-    with pytest.raises(ValueError, match="both be > 0"):
+    with pytest.raises(ValueError, match="must be a non-negative number"):
         paramak.arc_tokamak(
             **common,
-            tank_params={"outboard_corner_chamfer": (100.0, 0.0)},
-        )
-
-    with pytest.raises(ValueError, match="non-negative number or an"):
-        paramak.arc_tokamak(
-            **common,
-            tank_params={"outboard_corner_chamfer": (10.0, 20.0, 30.0)},
+            tank_params={"outboard_corner_chamfer": (100.0, 120.0)},
         )
 
     with pytest.warns(UserWarning, match="was clamped"):
         paramak.arc_tokamak(
             **common,
-            tank_params={"bulge_depth": 180.0, "outboard_corner_chamfer": (500.0, 80.0)},
+            tank_params={"bulge_depth": 50.0, "outboard_corner_chamfer": 80.0},
         )
 
-    with pytest.raises(ValueError, match="vertical chamfer exceeds"):
+    with pytest.raises(ValueError, match="exceeds half the outboard bulge height"):
         paramak.arc_tokamak(
             **common,
-            tank_params={"bulge_depth": 180.0, "outboard_corner_chamfer": (100.0, 1000.0)},
+            tank_params={"bulge_depth": 180.0, "outboard_corner_chamfer": 500.0},
         )
 
     with pytest.raises(ValueError, match="leaves no radial space"):
         paramak.arc_tokamak(
             **common,
-            tank_params={"bulge_depth": 0.0, "outboard_corner_chamfer": (1000.0, 100.0)},
+            tank_params={"bulge_depth": 0.0, "outboard_corner_chamfer": 400.0},
         )
 
     with pytest.raises(ValueError, match="can not be combined with it"):
