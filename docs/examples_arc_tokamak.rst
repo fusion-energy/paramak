@@ -232,7 +232,7 @@ Tank parameters (``tank_params``)
 
 All keys inside ``tank_params`` are optional:
 
-- ``inboard_thickness`` (cm): inward distance from the inboard conformal vessel to the tank inner wall. Note that ``inboard_thickness + sum(tank_layers)`` must be smaller than any gap separating the conformal vessel from inboard centre-column cylinders.
+- ``inboard_thickness`` (cm): inward distance from the inboard conformal vessel to the tank inner wall. Note that ``inboard_thickness + sum(tank_layers)`` must be smaller than any gap separating the conformal vessel from inboard centre-column cylinders. When left out, the default is reduced to fit that gap.
 - ``outboard_thickness`` (cm): outward distance from the outboard conformal vessel midplane to the protruding midplane bulge.
 - ``top_thickness``, ``bottom_thickness`` (cm): vertical tank extent above and below the outer conformal layer (``bottom_thickness`` defaults to ``top_thickness``).
 - ``inboard_flat_fraction`` (0.0–0.80): fraction of the tank half-height that stays vertical on the inboard side before curving into the D-shoulders (default ``0.30``).

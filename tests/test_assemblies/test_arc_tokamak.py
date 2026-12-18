@@ -440,3 +440,25 @@ def test_arc_tokamak_tank_points_rejects_stepped_tank_keys():
                 "top_thickness": 100.0,
             },
         )
+
+
+def test_arc_tokamak_default_inboard_thickness_fits_centre_column():
+    reactor = paramak.arc_tokamak_from_plasma(
+        radial_build=[
+            (L.GAP, 10),
+            (L.SOLID, 30, "cs"),
+            (L.SOLID, 50, "tf"),
+            (L.GAP, 10),
+            (L.SOLID, 10),
+            (L.SOLID, 60),
+            (L.SOLID, 10),
+            (L.GAP, 50),
+            (L.PLASMA, 300),
+            (L.GAP, 60),
+            (L.SOLID, 10, "fw"),
+            (L.SOLID, 60, "bb"),
+            (L.SOLID, 10, "rw"),
+        ],
+        rotation_angle=90,
+    )
+    assert {"cs", "tf", "blanket", "tank_wall"} <= set(reactor.names())

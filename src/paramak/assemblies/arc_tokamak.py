@@ -102,8 +102,10 @@ def _validate_tank_layers(tank_layers):
     return normalized
 
 
-def _resolve_tank_params(tank_params, minor_radius, r_v_min, r_v_max, z_v_min, z_v_max):
-    """Validates and resolves defaults for tank_params."""
+def _resolve_tank_params(tank_params, minor_radius, r_v_min, r_v_max, z_v_min, z_v_max, inboard_space=None):
+    """Validates and resolves defaults for tank_params. inboard_space is the radial
+    space between the centre column and the inner conformal vessel that is left
+    once the outer tank_layers are taken out, or None when there is no centre column."""
     if tank_params is None:
         params_in = {}
     elif not isinstance(tank_params, dict):
@@ -170,6 +172,9 @@ def _resolve_tank_params(tank_params, minor_radius, r_v_min, r_v_max, z_v_min, z
         }
 
     default_inboard = min(max(0.35 * minor_radius, 30.0), max(0.75 * r_v_min, 10.0))
+    if inboard_space is not None and 0.0 < inboard_space < default_inboard:
+        # the default tank and its outer tank_layers stop at the centre column
+        default_inboard = inboard_space
     default_outboard = max(0.85 * minor_radius, 80.0)
     default_top = max(0.45 * minor_radius, 45.0)
 
@@ -695,7 +700,8 @@ def arc_tokamak(
             inboard neutron shield. Supported keys:
 
             - ``inboard_thickness`` (float): tank inward extent from the
-              inboard outer conformal layer (cm).
+              inboard outer conformal layer (cm). The default is reduced so
+              the tank and ``tank_layers`` stop at any centre column.
             - ``outboard_thickness`` (float): tank outward extent from the
               outboard outer conformal layer to the midplane bulge (cm).
             - ``top_thickness`` / ``bottom_thickness`` (float): vertical tank
@@ -788,6 +794,12 @@ def arc_tokamak(
         outer_conformal_face = cq.Face(outer_conformal_face.wrapped.Reversed())
     conformal_bbox = outer_conformal_face.BoundingBox()
 
+    inboard_space = None
+    if column_profiles:
+        column_r_max = max(face.BoundingBox().xmax for _, faces in column_profiles for face in faces)
+        tank_layers_thickness = sum(thickness for _, thickness, _ in normalized_tank_layers)
+        inboard_space = conformal_bbox.xmin - column_r_max - tank_layers_thickness
+
     params = _resolve_tank_params(
         tank_params,
         minor_radius,
@@ -795,6 +807,7 @@ def arc_tokamak(
         conformal_bbox.xmax,
         conformal_bbox.zmin,
         conformal_bbox.zmax,
+        inboard_space=inboard_space,
     )
     tank_pts, inboard_ref = _build_arc_tank_points(
         params,
