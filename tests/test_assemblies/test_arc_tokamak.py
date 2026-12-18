@@ -729,7 +729,7 @@ def test_arc_tokamak_neutron_shield_poloidal_validation():
 
 
 def test_arc_tokamak_outboard_corner_chamfer_scalar_and_tuple(tmp_path):
-    scalar_reactor = paramak.arc_tokamak(
+    stepped_reactor = paramak.arc_tokamak(
         radial_build=_base_arc_radial_build(),
         vertical_build=_base_arc_vertical_build(),
         triangularity=0.6,
@@ -739,25 +739,30 @@ def test_arc_tokamak_outboard_corner_chamfer_scalar_and_tuple(tmp_path):
             "outboard_thickness": 120.0,
             "top_thickness": 140.0,
             "bulge_depth": 180.0,
-            "outboard_corner_chamfer": 160.0,
+            "shelf_height_fraction": 0.55,
+            "outboard_corner_chamfer": 110.0,
         },
     )
-    blanket_2d = scalar_reactor._tokamak_build["part_2d"]["blanket"][0]
+    blanket_2d = stepped_reactor._tokamak_build["part_2d"]["blanket"][0]
     assert blanket_2d.isValid()
-    # Chamfered outer perimeter has 6 vertices on the outboard/top/bottom corners plus D-shoulder facets;
-    # at midplane Z=0 it reaches full r_out, while near Z=0.85*zmax it tapers inward smoothly.
     bb = blanket_2d.BoundingBox()
     mid_bb = blanket_2d.intersect(
         paramak.assemblies.cross_section.rectangle_face(0.0, 900.0, -0.5, 0.5)
     ).BoundingBox()
-    upper_bb = blanket_2d.intersect(
-        paramak.assemblies.cross_section.rectangle_face(0.0, 900.0, bb.zmax - 20.0, bb.zmax - 19.0)
+    # Upper PF shelf recess remains intact above the chamfered bulge
+    shelf_bb = blanket_2d.intersect(
+        paramak.assemblies.cross_section.rectangle_face(0.0, 900.0, 0.70 * bb.zmax, 0.70 * bb.zmax + 1.0)
+    ).BoundingBox()
+    # Near the top of the chamfered bulge (just below shelf_z_top) it starts tapering inward from midplane xmax
+    chamfer_bb = blanket_2d.intersect(
+        paramak.assemblies.cross_section.rectangle_face(0.0, 900.0, 0.45 * bb.zmax, 0.45 * bb.zmax + 1.0)
     ).BoundingBox()
     assert mid_bb.xmax == pytest.approx(bb.xmax, abs=1e-3)
-    assert upper_bb.xmax < bb.xmax - 100.0
-    _assert_zero_imprint_overlaps(scalar_reactor)
+    assert shelf_bb.xmax < bb.xmax - 150.0
+    assert shelf_bb.xmax < chamfer_bb.xmax < mid_bb.xmax
+    _assert_zero_imprint_overlaps(stepped_reactor)
 
-    tuple_reactor = paramak.arc_tokamak(
+    unbulged_reactor = paramak.arc_tokamak(
         radial_build=_base_arc_radial_build(),
         vertical_build=_base_arc_vertical_build(),
         triangularity=0.6,
@@ -766,6 +771,7 @@ def test_arc_tokamak_outboard_corner_chamfer_scalar_and_tuple(tmp_path):
             "inboard_thickness": 80.0,
             "outboard_thickness": 120.0,
             "top_thickness": 140.0,
+            "bulge_depth": 0.0,
             "outboard_corner_chamfer": (160.0, 220.0),
             "corner_radius": 10.0,
             "neutron_shield_thickness": 30.0,
@@ -773,11 +779,11 @@ def test_arc_tokamak_outboard_corner_chamfer_scalar_and_tuple(tmp_path):
             "neutron_shield_poloidal_end": 45.0,
         },
     )
-    assert tuple_reactor._tokamak_build["part_2d"]["neutron_shield"][0].isValid()
-    _assert_zero_imprint_overlaps(tuple_reactor)
+    assert unbulged_reactor._tokamak_build["part_2d"]["neutron_shield"][0].isValid()
+    _assert_zero_imprint_overlaps(unbulged_reactor)
 
     step_path = tmp_path / "arc_chamfered_outboard.step"
-    tuple_reactor.export(str(step_path))
+    unbulged_reactor.export(str(step_path))
     reimported = cq.importers.importStep(str(step_path))
     shells = reimported.shells().vals()
     assert shells and all(shell.Closed() for shell in shells)
@@ -809,16 +815,22 @@ def test_arc_tokamak_outboard_corner_chamfer_validation():
             tank_params={"outboard_corner_chamfer": (10.0, 20.0, 30.0)},
         )
 
+    with pytest.warns(UserWarning, match="was clamped"):
+        paramak.arc_tokamak(
+            **common,
+            tank_params={"bulge_depth": 180.0, "outboard_corner_chamfer": (500.0, 80.0)},
+        )
+
     with pytest.raises(ValueError, match="vertical chamfer exceeds"):
         paramak.arc_tokamak(
             **common,
-            tank_params={"outboard_corner_chamfer": (100.0, 1000.0)},
+            tank_params={"bulge_depth": 180.0, "outboard_corner_chamfer": (100.0, 1000.0)},
         )
 
     with pytest.raises(ValueError, match="leaves no radial space"):
         paramak.arc_tokamak(
             **common,
-            tank_params={"outboard_corner_chamfer": (1000.0, 100.0)},
+            tank_params={"bulge_depth": 0.0, "outboard_corner_chamfer": (1000.0, 100.0)},
         )
 
     with pytest.raises(ValueError, match="can not be combined with it"):

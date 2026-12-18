@@ -286,7 +286,7 @@ ARC Tokamak with uniform poloidal neutron shield
 ARC Tokamak with chamfered outboard tank corners
 ------------------------------------------------
 
-- Setting ``outboard_corner_chamfer`` clips the upper and lower outboard tank corners with diagonal slopes instead of a rectangular midplane bulge. Passing a single scalar sets a symmetric ``45°`` clip, while passing ``(r_cm, z_cm)`` sets separate radial roof setback and vertical outboard drop distances.
+- Setting ``outboard_corner_chamfer`` clips the two outer corners of the protruding midplane bulge with diagonal chamfers while keeping the upper/lower PF coil shelves intact (or clips the upper/lower outboard tank corners directly when ``bulge_depth=0``). Passing a single scalar sets a symmetric ``45°`` clip, while passing ``(r_cm, z_cm)`` sets separate horizontal and vertical setback distances.
 
 .. cadquery::
     :select: result
@@ -321,13 +321,15 @@ ARC Tokamak with chamfered outboard tank corners
             "inboard_thickness": 80.0,
             "outboard_thickness": 120.0,
             "top_thickness": 140.0,
-            "outboard_corner_chamfer": (180.0, 280.0),
+            "bulge_depth": 180.0,
+            "shelf_height_fraction": 0.55,
+            "outboard_corner_chamfer": 110.0,
             "corner_radius": 8.0,
             "neutron_shield_thickness": 40.0,
             "neutron_shield_flibe_gap": 10.0,
             "neutron_shield_uniform": True,
-            "neutron_shield_poloidal_start": -40.0,
-            "neutron_shield_poloidal_end": 40.0,
+            "neutron_shield_poloidal_start": -35.0,
+            "neutron_shield_poloidal_end": 35.0,
         },
         tank_layers=[
             (paramak.LayerType.SOLID, 2, "tank_wall"),
@@ -349,7 +351,7 @@ All keys inside ``tank_params`` are optional:
 - ``bulge_height_fraction`` (0.05–0.80): half-height fraction spanned by the flat outboard midplane bulge (default ``0.24``).
 - ``shelf_height_fraction`` (``bulge_height_fraction``–0.90): half-height fraction where the sloped transition meets the recessed upper/lower PF shelf wall (default ``0.38``).
 - ``top_slope_fraction`` (0.0–1.0): downward slope drop at the outer upper/lower shelf corners relative to the D-shoulder vertical span (default ``0.02``).
-- ``outboard_corner_chamfer`` (cm >= 0 or ``(r_cm, z_cm)``): optional diagonal chamfer clipping the upper and lower outboard tank corners (``(r_cm, z_cm)`` sets independent setback distances along the roof and vertical outboard wall). When > 0, replaces the stepped midplane bulge with direct diagonal outboard slopes.
+- ``outboard_corner_chamfer`` (cm >= 0 or ``(r_cm, z_cm)``): optional diagonal chamfer (``(r_cm, z_cm)`` sets separate horizontal and vertical setback distances) clipping the two protruding outboard corners of the midplane bulge while keeping upper/lower PF coil shelves intact (or clipping the upper/lower outboard tank corners when ``bulge_depth=0``).
 - ``corner_radius`` (cm >= 0): optional fillet radius applied to tank vertices and propagated through outer ``tank_layers`` (default ``0.0``).
 - ``neutron_shield_thickness`` (cm >= 0): thickness of the neutron shield (default ``0.0``, disabled). By default on the inboard stepped D-tank, thickness peaks at the midplane and tapers smoothly toward zero at the upper and lower edges while keeping a FLiBe clearance around ``outer_vessel``. Set ``neutron_shield_uniform=True`` or supply ``neutron_shield_poloidal_start`` / ``neutron_shield_poloidal_end`` for a uniform-thickness wall-lining or poloidally bounded shield.
 - ``neutron_shield_name`` (str): assembly part name for the neutron shield (default ``"neutron_shield"``).

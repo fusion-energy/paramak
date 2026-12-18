@@ -40,7 +40,9 @@ my_reactor = paramak.arc_tokamak(
         "inboard_thickness": 80.0,
         "outboard_thickness": 120.0,
         "top_thickness": 140.0,
-        "outboard_corner_chamfer": 160.0,
+        "bulge_depth": 180.0,
+        "shelf_height_fraction": 0.55,
+        "outboard_corner_chamfer": 110.0,
         "corner_radius": 8.0,
     },
     tank_layers=[

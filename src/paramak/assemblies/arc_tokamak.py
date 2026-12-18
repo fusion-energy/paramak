@@ -453,33 +453,27 @@ def _build_arc_tank_points(params, minor_radius, r_v_min, r_v_max, z_v_min, z_v_
     bulge_z_top = params["bulge_height_fraction"] * z_top
     bulge_z_bot = params["bulge_height_fraction"] * z_bot
 
-    if chamfer is not None:
-        r_chamfer, z_chamfer = chamfer
-        r_shelf = r_out - r_chamfer
-        if r_shelf <= r_in + 1e-3:
-            raise ValueError("tank_params['outboard_corner_chamfer'] leaves no radial space for the top/bottom tank roof.")
-    else:
-        # Check the outboard extent of the inner vessel at shelf_z_top / shelf_z_bot so a recessed
-        # PF shelf clears the sloped vessel cleanly.
-        upper_vessel = outer_vessel_face.intersect(
-            profile_face([(r_in, shelf_z_top, "straight"), (r_out, shelf_z_top, "straight"), (r_out, z_top, "straight"), (r_in, z_top, "straight"), (r_in, shelf_z_top, "straight")])
+    # Check the outboard extent of the inner vessel at shelf_z_top / shelf_z_bot so a recessed
+    # PF shelf clears the sloped vessel cleanly.
+    upper_vessel = outer_vessel_face.intersect(
+        profile_face([(r_in, shelf_z_top, "straight"), (r_out, shelf_z_top, "straight"), (r_out, z_top, "straight"), (r_in, z_top, "straight"), (r_in, shelf_z_top, "straight")])
+    )
+    lower_vessel = outer_vessel_face.intersect(
+        profile_face([(r_in, z_bot, "straight"), (r_out, z_bot, "straight"), (r_out, shelf_z_bot, "straight"), (r_in, shelf_z_bot, "straight"), (r_in, z_bot, "straight")])
+    )
+    min_shelf_r = max(
+        upper_vessel.BoundingBox().xmax if upper_vessel.Faces() else r_v_max,
+        lower_vessel.BoundingBox().xmax if lower_vessel.Faces() else r_v_max,
+    ) + max(0.08 * minor_radius, 5.0)
+    raw_r_shelf = r_out - params["bulge_depth"]
+    r_shelf = min(max(raw_r_shelf, min_shelf_r), r_out)
+    if params.get("bulge_depth_supplied") and raw_r_shelf < min_shelf_r - 1e-6:
+        warnings.warn(
+            f"tank_params['bulge_depth'] ({params['bulge_depth']:g} cm) was clamped to "
+            f"{r_out - r_shelf:g} cm so the upper/lower shelf clears the inner conformal vessel.",
+            UserWarning,
+            stacklevel=3,
         )
-        lower_vessel = outer_vessel_face.intersect(
-            profile_face([(r_in, z_bot, "straight"), (r_out, z_bot, "straight"), (r_out, shelf_z_bot, "straight"), (r_in, shelf_z_bot, "straight"), (r_in, z_bot, "straight")])
-        )
-        min_shelf_r = max(
-            upper_vessel.BoundingBox().xmax if upper_vessel.Faces() else r_v_max,
-            lower_vessel.BoundingBox().xmax if lower_vessel.Faces() else r_v_max,
-        ) + max(0.08 * minor_radius, 5.0)
-        raw_r_shelf = r_out - params["bulge_depth"]
-        r_shelf = min(max(raw_r_shelf, min_shelf_r), r_out)
-        if params.get("bulge_depth_supplied") and raw_r_shelf < min_shelf_r - 1e-6:
-            warnings.warn(
-                f"tank_params['bulge_depth'] ({params['bulge_depth']:g} cm) was clamped to "
-                f"{r_out - r_shelf:g} cm so the upper/lower shelf clears the inner conformal vessel.",
-                UserWarning,
-                stacklevel=3,
-            )
 
     # Find the radius of the top/bottom-most part of the inner conformal vessel
     # so the tank reaches full vertical clearance above the X-point shoulder.
@@ -530,32 +524,65 @@ def _build_arc_tank_points(params, minor_radius, r_v_min, r_v_max, z_v_min, z_v_
 
     z_shelf_corner_top = z_top - params["top_slope_fraction"] * (z_top - z_in_top)
     z_shelf_corner_bot = z_bot - params["top_slope_fraction"] * (z_bot - z_in_bot)
+    if z_shelf_corner_top <= shelf_z_top + 1e-3 or z_shelf_corner_bot >= shelf_z_bot - 1e-3:
+        raise ValueError(
+            "tank_params['top_slope_fraction'] lowers the outboard corner below shelf_height_fraction; "
+            "reduce top_slope_fraction or shelf_height_fraction."
+        )
 
     pts = list(upper_shoulder)
-    if chamfer is not None:
+    if chamfer is not None and r_out - r_shelf > 1.0:
+        # Clip the 2 protruding outboard corners of the midplane bulge while keeping PF shelves
         r_chamfer, z_chamfer = chamfer
+        overhang = r_out - r_shelf
+        if r_chamfer > overhang + 1e-6:
+            warnings.warn(
+                f"tank_params['outboard_corner_chamfer'] radial setback ({r_chamfer:g} cm) was clamped to "
+                f"{overhang:g} cm to fit the outboard bulge overhang.",
+                UserWarning,
+                stacklevel=3,
+            )
+            r_chamfer = overhang
+        z_out_top = shelf_z_top - z_chamfer
+        z_out_bot = shelf_z_bot + z_chamfer
+        if z_out_top < z_out_bot - 1e-6:
+            raise ValueError(
+                "tank_params['outboard_corner_chamfer'] vertical chamfer exceeds the outboard bulge height."
+            )
+        r_chamfer_start = r_out - r_chamfer
+        pts.extend([
+            (r_shelf, z_shelf_corner_top),
+            (r_shelf, shelf_z_top),
+            (r_chamfer_start, shelf_z_top),
+            (r_out, z_out_top),
+            (r_out, z_out_bot),
+            (r_chamfer_start, shelf_z_bot),
+            (r_shelf, shelf_z_bot),
+            (r_shelf, z_shelf_corner_bot),
+        ])
+    elif chamfer is not None:
+        # No stepped PF shelf (bulge_depth == 0): clip the 2 upper/lower outboard tank corners
+        r_chamfer, z_chamfer = chamfer
+        r_roof_outer = r_out - r_chamfer
+        if r_roof_outer <= r_peak_top + 1e-3:
+            raise ValueError("tank_params['outboard_corner_chamfer'] leaves no radial space for the top/bottom tank roof.")
         z_out_top = z_shelf_corner_top - z_chamfer
         z_out_bot = z_shelf_corner_bot + z_chamfer
         if z_out_top < z_out_bot - 1e-6:
             raise ValueError(
                 "tank_params['outboard_corner_chamfer'] vertical chamfer exceeds the outboard tank height."
             )
-        t_top = (r_shelf - r_peak_top) / max(r_out - r_peak_top, 1e-9)
-        t_bot = (r_shelf - r_peak_bot) / max(r_out - r_peak_bot, 1e-9)
+        t_top = (r_roof_outer - r_peak_top) / max(r_out - r_peak_top, 1e-9)
+        t_bot = (r_roof_outer - r_peak_bot) / max(r_out - r_peak_bot, 1e-9)
         z_roof_top = z_top + t_top * (z_shelf_corner_top - z_top)
         z_roof_bot = z_bot + t_bot * (z_shelf_corner_bot - z_bot)
         pts.extend([
-            (r_shelf, z_roof_top),
+            (r_roof_outer, z_roof_top),
             (r_out, z_out_top),
             (r_out, z_out_bot),
-            (r_shelf, z_roof_bot),
+            (r_roof_outer, z_roof_bot),
         ])
     else:
-        if z_shelf_corner_top <= shelf_z_top + 1e-3 or z_shelf_corner_bot >= shelf_z_bot - 1e-3:
-            raise ValueError(
-                "tank_params['top_slope_fraction'] lowers the outboard corner below shelf_height_fraction; "
-                "reduce top_slope_fraction or shelf_height_fraction."
-            )
         pts.append((r_shelf, z_shelf_corner_top))
         if r_out - r_shelf > 1.0:
             r_bulge_knee = 0.5 * (r_shelf + r_out)
@@ -1000,10 +1027,11 @@ def arc_tokamak(
               upper/lower shelf corners relative to the D-shoulder vertical span
               (default ``0.02``).
             - ``outboard_corner_chamfer`` (float >= 0 or ``(r_cm, z_cm)``):
-              optional diagonal chamfer clipping the upper and lower outboard
-              tank corners (cm, or ``(r_cm, z_cm)`` setback distances along the
-              roof and vertical outboard wall). When > 0, replaces the stepped
-              midplane bulge with direct diagonal outboard slopes.
+              optional diagonal chamfer (cm, or ``(r_cm, z_cm)`` setback
+              distances) clipping the two protruding outboard corners of the
+              midplane bulge while preserving upper/lower PF coil shelves (or
+              clipping the upper/lower outboard tank corners when
+              ``bulge_depth == 0``).
             - ``corner_radius`` (float >= 0): fillet radius on tank corners (cm).
             - ``neutron_shield_thickness`` (float >= 0): midplane radial
               thickness (cm) of the tapered inboard neutron shield (default ``0.0``).
