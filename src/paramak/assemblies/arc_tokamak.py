@@ -49,6 +49,7 @@ ARC_TANK_PARAM_KEYS = {
     "bulge_height_fraction",
     "shelf_height_fraction",
     "top_slope_fraction",
+    "inboard_corner_chamfer",
     "outboard_corner_chamfer",
     "corner_radius",
     "tank_points",
@@ -57,7 +58,6 @@ ARC_TANK_PARAM_KEYS = {
     "neutron_shield_name",
     "neutron_shield_flibe_gap",
     "neutron_shield_taper",
-    "neutron_shield_min_thickness",
     "neutron_shield_vertical_fraction",
     "neutron_shield_uniform",
     "neutron_shield_poloidal_start",
@@ -76,6 +76,7 @@ ARC_STEPPED_TANK_ONLY_KEYS = {
     "bulge_height_fraction",
     "shelf_height_fraction",
     "top_slope_fraction",
+    "inboard_corner_chamfer",
     "outboard_corner_chamfer",
     "neutron_shield_taper",
     "neutron_shield_min_thickness",
@@ -108,6 +109,32 @@ def _validate_tank_layers(tank_layers):
             name = entry[2]
         normalized.append((layer_type, float(entry[1]), name))
     return normalized
+
+
+def _parse_corner_chamfer(raw_chamfer, key):
+    """Validates a chamfer parameter given as distance >= 0 or (distance, angle_deg)."""
+    if raw_chamfer is None:
+        return None
+    if isinstance(raw_chamfer, (int, float)) and not isinstance(raw_chamfer, bool):
+        dist = float(raw_chamfer)
+        validate_non_negative(dist, f"tank_params[{key!r}]")
+        return (dist, 45.0) if dist > 0.0 else None
+    if isinstance(raw_chamfer, (list, tuple)) and len(raw_chamfer) == 2:
+        dist_raw, angle_raw = raw_chamfer
+        if isinstance(dist_raw, bool) or not isinstance(dist_raw, (int, float)):
+            raise ValueError(f"tank_params[{key!r}][0] must be a non-negative number.")
+        dist = float(dist_raw)
+        validate_non_negative(dist, f"tank_params[{key!r}][0]")
+        if angle_raw is None:
+            angle = 45.0
+        elif isinstance(angle_raw, bool) or not isinstance(angle_raw, (int, float)):
+            raise ValueError(f"tank_params[{key!r}][1] must be a number in (0, 90) or None.")
+        else:
+            angle = float(angle_raw)
+        if not math.isfinite(angle) or not (0.0 < angle < 90.0):
+            raise ValueError(f"tank_params[{key!r}] angle must be strictly between 0 and 90 degrees.")
+        return (dist, angle) if dist > 0.0 else None
+    raise ValueError(f"tank_params[{key!r}] must be a non-negative number or a (distance, angle_deg) pair.")
 
 
 def _resolve_tank_params(tank_params, minor_radius, r_v_min, r_v_max, z_v_min, z_v_max, inboard_space=None):
@@ -268,34 +295,8 @@ def _resolve_tank_params(tank_params, minor_radius, r_v_min, r_v_max, z_v_min, z
     bulge_height_fraction = float(_get("bulge_height_fraction", 0.24))
     shelf_height_fraction = float(_get("shelf_height_fraction", 0.38))
     top_slope_fraction = float(_get("top_slope_fraction", 0.02))
-    raw_chamfer = params_in.get("outboard_corner_chamfer")
-    outboard_corner_chamfer = None
-    if raw_chamfer is not None:
-        if isinstance(raw_chamfer, (int, float)) and not isinstance(raw_chamfer, bool):
-            dist = float(raw_chamfer)
-            validate_non_negative(dist, "tank_params['outboard_corner_chamfer']")
-            if dist > 0.0:
-                outboard_corner_chamfer = (dist, 45.0)
-        elif isinstance(raw_chamfer, (list, tuple)) and len(raw_chamfer) == 2:
-            dist_raw, angle_raw = raw_chamfer
-            if isinstance(dist_raw, bool) or not isinstance(dist_raw, (int, float)):
-                raise ValueError("tank_params['outboard_corner_chamfer'][0] must be a non-negative number.")
-            dist = float(dist_raw)
-            validate_non_negative(dist, "tank_params['outboard_corner_chamfer'][0]")
-            if angle_raw is None:
-                angle = 45.0
-            elif isinstance(angle_raw, bool) or not isinstance(angle_raw, (int, float)):
-                raise ValueError("tank_params['outboard_corner_chamfer'][1] must be a number in (0, 90) or None.")
-            else:
-                angle = float(angle_raw)
-            if not math.isfinite(angle) or not (0.0 < angle < 90.0):
-                raise ValueError("tank_params['outboard_corner_chamfer'] angle must be strictly between 0 and 90 degrees.")
-            if dist > 0.0:
-                outboard_corner_chamfer = (dist, angle)
-        else:
-            raise ValueError(
-                "tank_params['outboard_corner_chamfer'] must be a non-negative number or a (distance, angle_deg) pair."
-            )
+    inboard_corner_chamfer = _parse_corner_chamfer(params_in.get("inboard_corner_chamfer"), "inboard_corner_chamfer")
+    outboard_corner_chamfer = _parse_corner_chamfer(params_in.get("outboard_corner_chamfer"), "outboard_corner_chamfer")
 
     for key, val in (
         ("inboard_thickness", inboard_thickness),
@@ -334,6 +335,7 @@ def _resolve_tank_params(tank_params, minor_radius, r_v_min, r_v_max, z_v_min, z
         "bulge_height_fraction": bulge_height_fraction,
         "shelf_height_fraction": shelf_height_fraction,
         "top_slope_fraction": top_slope_fraction,
+        "inboard_corner_chamfer": inboard_corner_chamfer,
         "outboard_corner_chamfer": outboard_corner_chamfer,
         "corner_radius": corner_radius,
         "neutron_shield_thickness": neutron_shield_thickness,
@@ -472,6 +474,7 @@ def _build_arc_tank_points(params, minor_radius, r_v_min, r_v_max, z_v_min, z_v_
     z_in_top = params["inboard_flat_fraction"] * z_top
     z_in_bot = params["inboard_flat_fraction"] * z_bot
 
+    in_chamfer = params.get("inboard_corner_chamfer")
     chamfer = params.get("outboard_corner_chamfer")
     shelf_z_top = params["shelf_height_fraction"] * z_top
     shelf_z_bot = params["shelf_height_fraction"] * z_bot
@@ -500,52 +503,70 @@ def _build_arc_tank_points(params, minor_radius, r_v_min, r_v_max, z_v_min, z_v_
             stacklevel=3,
         )
 
-    # Find the radius of the top/bottom-most part of the inner conformal vessel
-    # so the tank reaches full vertical clearance above the X-point shoulder.
-    top_slice = outer_vessel_face.intersect(
-        profile_face([
-            (r_in, z_v_max - 2.0, "straight"),
-            (r_out, z_v_max - 2.0, "straight"),
-            (r_out, z_v_max + 2.0, "straight"),
-            (r_in, z_v_max + 2.0, "straight"),
-            (r_in, z_v_max - 2.0, "straight"),
-        ])
-    )
-    bot_slice = outer_vessel_face.intersect(
-        profile_face([
-            (r_in, z_v_min - 2.0, "straight"),
-            (r_out, z_v_min - 2.0, "straight"),
-            (r_out, z_v_min + 2.0, "straight"),
-            (r_in, z_v_min + 2.0, "straight"),
-            (r_in, z_v_min - 2.0, "straight"),
-        ])
-    )
-    r_v_top = top_slice.BoundingBox().xmax if top_slice.Faces() else 0.5 * (r_v_min + r_v_max)
-    r_v_bot = bot_slice.BoundingBox().xmax if bot_slice.Faces() else 0.5 * (r_v_min + r_v_max)
-
-    r_peak_top = min(max(r_v_top + 0.35 * minor_radius, r_in + 0.35 * (r_shelf - r_in)), r_shelf - 0.1 * minor_radius)
-    r_peak_bot = min(max(r_v_bot + 0.35 * minor_radius, r_in + 0.35 * (r_shelf - r_in)), r_shelf - 0.1 * minor_radius)
-    if r_peak_top <= r_in + 1e-3:
-        r_peak_top = 0.5 * (r_in + r_shelf)
-    if r_peak_bot <= r_in + 1e-3:
-        r_peak_bot = 0.5 * (r_in + r_shelf)
-
-    # Faceted inboard-to-top and bottom-to-inboard D-shoulders approximating ARC V3A
-    angles_deg = [0.0, 18.0, 36.0, 54.0, 72.0, 90.0]
-    upper_shoulder = [
-        (
-            r_in + (1.0 - math.cos(math.radians(a))) * (r_peak_top - r_in),
-            z_in_top + math.sin(math.radians(a)) * (z_top - z_in_top),
+    if in_chamfer is not None:
+        r_in_c, ang_in_deg = in_chamfer
+        z_in_c = r_in_c * math.tan(math.radians(ang_in_deg))
+        z_in_top = z_top - z_in_c
+        z_in_bot = z_bot + z_in_c
+        if z_in_top < z_in_bot - 1e-6:
+            raise ValueError(
+                "tank_params['inboard_corner_chamfer'] vertical drop exceeds half the inboard tank height."
+            )
+        r_peak_top = r_in + r_in_c
+        r_peak_bot = r_in + r_in_c
+        if r_peak_top >= r_shelf - 1e-3:
+            raise ValueError(
+                "tank_params['inboard_corner_chamfer'] leaves no radial space for the top/bottom tank roof."
+            )
+        upper_shoulder = [(r_in, z_in_top), (r_peak_top, z_top)]
+        lower_shoulder = [(r_peak_bot, z_bot), (r_in, z_in_bot)]
+    else:
+        # Find the radius of the top/bottom-most part of the inner conformal vessel
+        # so the tank reaches full vertical clearance above the X-point shoulder.
+        top_slice = outer_vessel_face.intersect(
+            profile_face([
+                (r_in, z_v_max - 2.0, "straight"),
+                (r_out, z_v_max - 2.0, "straight"),
+                (r_out, z_v_max + 2.0, "straight"),
+                (r_in, z_v_max + 2.0, "straight"),
+                (r_in, z_v_max - 2.0, "straight"),
+            ])
         )
-        for a in angles_deg
-    ]
-    lower_shoulder = [
-        (
-            r_in + (1.0 - math.cos(math.radians(a))) * (r_peak_bot - r_in),
-            z_in_bot + math.sin(math.radians(a)) * (z_bot - z_in_bot),
+        bot_slice = outer_vessel_face.intersect(
+            profile_face([
+                (r_in, z_v_min - 2.0, "straight"),
+                (r_out, z_v_min - 2.0, "straight"),
+                (r_out, z_v_min + 2.0, "straight"),
+                (r_in, z_v_min + 2.0, "straight"),
+                (r_in, z_v_min - 2.0, "straight"),
+            ])
         )
-        for a in reversed(angles_deg)
-    ]
+        r_v_top = top_slice.BoundingBox().xmax if top_slice.Faces() else 0.5 * (r_v_min + r_v_max)
+        r_v_bot = bot_slice.BoundingBox().xmax if bot_slice.Faces() else 0.5 * (r_v_min + r_v_max)
+
+        r_peak_top = min(max(r_v_top + 0.35 * minor_radius, r_in + 0.35 * (r_shelf - r_in)), r_shelf - 0.1 * minor_radius)
+        r_peak_bot = min(max(r_v_bot + 0.35 * minor_radius, r_in + 0.35 * (r_shelf - r_in)), r_shelf - 0.1 * minor_radius)
+        if r_peak_top <= r_in + 1e-3:
+            r_peak_top = 0.5 * (r_in + r_shelf)
+        if r_peak_bot <= r_in + 1e-3:
+            r_peak_bot = 0.5 * (r_in + r_shelf)
+
+        # Faceted inboard-to-top and bottom-to-inboard D-shoulders approximating ARC V3A
+        angles_deg = [0.0, 18.0, 36.0, 54.0, 72.0, 90.0]
+        upper_shoulder = [
+            (
+                r_in + (1.0 - math.cos(math.radians(a))) * (r_peak_top - r_in),
+                z_in_top + math.sin(math.radians(a)) * (z_top - z_in_top),
+            )
+            for a in angles_deg
+        ]
+        lower_shoulder = [
+            (
+                r_in + (1.0 - math.cos(math.radians(a))) * (r_peak_bot - r_in),
+                z_in_bot + math.sin(math.radians(a)) * (z_bot - z_in_bot),
+            )
+            for a in reversed(angles_deg)
+        ]
 
     z_shelf_corner_top = z_top - params["top_slope_fraction"] * (z_top - z_in_top)
     z_shelf_corner_bot = z_bot - params["top_slope_fraction"] * (z_bot - z_in_bot)
@@ -1078,6 +1099,14 @@ def arc_tokamak(
             - ``top_slope_fraction`` (0.0–1.0): downward slope drop at the outer
               upper/lower shelf corners relative to the D-shoulder vertical span
               (default ``0.02``).
+            - ``inboard_corner_chamfer`` (float >= 0 or ``(distance, angle_deg)``):
+              optional diagonal chamfer (cm, default ``0.0``) clipping the upper
+              and lower inboard tank corners with single straight diagonals
+              instead of the multi-segment curved D-shoulders. A scalar defaults
+              ``angle_deg`` to ``45.0`` degrees; a tuple ``(distance, angle_deg)``
+              with ``0 < angle_deg < 90`` sets the slope angle measured from the
+              horizontal top/bottom roof (vertical drop
+              ``distance * tan(angle_deg)``).
             - ``outboard_corner_chamfer`` (float >= 0 or ``(distance, angle_deg)``):
               optional diagonal chamfer (cm, default ``0.0``) clipping the two
               protruding outboard corners of the midplane bulge while preserving

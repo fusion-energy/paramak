@@ -989,3 +989,118 @@ def test_arc_tokamak_neutron_shield_min_thickness_validation():
         )
 
 
+def test_arc_tokamak_inboard_corner_chamfer_and_shield(tmp_path):
+    default_curved = paramak.arc_tokamak(
+        radial_build=_base_arc_radial_build(),
+        vertical_build=_base_arc_vertical_build(),
+        triangularity=0.6,
+        rotation_angle=90,
+        tank_params={
+            "inboard_thickness": 80.0,
+            "outboard_thickness": 120.0,
+            "top_thickness": 140.0,
+        },
+    )
+    curved_edge_count = len(default_curved._tokamak_build["part_2d"]["blanket"][0].outerWire().Edges())
+
+    chamfered_reactor = paramak.arc_tokamak(
+        radial_build=_base_arc_radial_build(),
+        vertical_build=_base_arc_vertical_build(),
+        triangularity=0.6,
+        rotation_angle=90,
+        tank_params={
+            "inboard_thickness": 80.0,
+            "outboard_thickness": 120.0,
+            "top_thickness": 140.0,
+            "inboard_corner_chamfer": 140.0,
+        },
+    )
+    blanket_2d = chamfered_reactor._tokamak_build["part_2d"]["blanket"][0]
+    assert blanket_2d.isValid()
+    assert len(blanket_2d.outerWire().Edges()) < curved_edge_count
+    bb = blanket_2d.BoundingBox()
+    # Top edge setback removes upper-left corner so roof only starts past xmin + 140
+    top_slice = blanket_2d.intersect(
+        paramak.assemblies.cross_section.rectangle_face(0.0, 900.0, bb.zmax - 2.0, bb.zmax)
+    ).BoundingBox()
+    assert top_slice.xmin > bb.xmin + 130.0
+    _assert_zero_imprint_overlaps(chamfered_reactor)
+
+    combined_reactor = paramak.arc_tokamak(
+        radial_build=_base_arc_radial_build(),
+        vertical_build=_base_arc_vertical_build(),
+        triangularity=0.6,
+        rotation_angle=90,
+        tank_params={
+            "inboard_thickness": 80.0,
+            "outboard_thickness": 120.0,
+            "top_thickness": 140.0,
+            "bulge_depth": 180.0,
+            "shelf_height_fraction": 0.55,
+            "inboard_corner_chamfer": (140.0, 55.0),
+            "outboard_corner_chamfer": (110.0, 50.0),
+            "corner_radius": 8.0,
+            "neutron_shield_thickness": 50.0,
+            "neutron_shield_min_thickness": 12.0,
+            "neutron_shield_taper": 4.0,
+            "neutron_shield_flibe_gap": 10.0,
+        },
+    )
+    assert combined_reactor._tokamak_build["part_2d"]["neutron_shield"][0].isValid()
+    _assert_zero_imprint_overlaps(combined_reactor)
+
+    step_path = tmp_path / "arc_inboard_chamfer.step"
+    combined_reactor.export(str(step_path))
+    reimported = cq.importers.importStep(str(step_path))
+    shells = reimported.shells().vals()
+    assert shells and all(shell.Closed() for shell in shells)
+
+
+def test_arc_tokamak_inboard_corner_chamfer_validation():
+    common = dict(
+        radial_build=_base_arc_radial_build(),
+        vertical_build=_base_arc_vertical_build(),
+        triangularity=0.6,
+        rotation_angle=90,
+    )
+
+    with pytest.raises(ValueError, match="inboard_corner_chamfer"):
+        paramak.arc_tokamak(
+            **common,
+            tank_params={"inboard_corner_chamfer": -10.0},
+        )
+
+    with pytest.raises(ValueError, match="strictly between 0 and 90 degrees"):
+        paramak.arc_tokamak(
+            **common,
+            tank_params={"inboard_corner_chamfer": (100.0, 90.0)},
+        )
+
+    with pytest.raises(ValueError, match="strictly between 0 and 90 degrees"):
+        paramak.arc_tokamak(
+            **common,
+            tank_params={"inboard_corner_chamfer": (100.0, 0.0)},
+        )
+
+    with pytest.raises(ValueError, match="vertical drop exceeds half the inboard tank height"):
+        paramak.arc_tokamak(
+            **common,
+            tank_params={"inboard_corner_chamfer": (100.0, 80.0)},
+        )
+
+    with pytest.raises(ValueError, match="leaves no radial space"):
+        paramak.arc_tokamak(
+            **common,
+            tank_params={"inboard_corner_chamfer": (500.0, 20.0)},
+        )
+
+    with pytest.raises(ValueError, match="can not be combined with it"):
+        paramak.arc_tokamak(
+            **common,
+            tank_params={
+                "tank_points": [(250.0, -320.0), (780.0, -320.0), (780.0, 320.0), (250.0, 320.0)],
+                "inboard_corner_chamfer": 50.0,
+            },
+        )
+
+
