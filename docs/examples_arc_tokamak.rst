@@ -283,6 +283,59 @@ ARC Tokamak with uniform poloidal neutron shield
     )
 
 
+ARC Tokamak with chamfered outboard tank corners
+------------------------------------------------
+
+- Setting ``outboard_corner_chamfer`` clips the upper and lower outboard tank corners with diagonal slopes instead of a rectangular midplane bulge. Passing a single scalar sets a symmetric ``45°`` clip, while passing ``(r_cm, z_cm)`` sets separate radial roof setback and vertical outboard drop distances.
+
+.. cadquery::
+    :select: result
+    :width: 100%
+    :height: 600px
+
+    import paramak
+
+    result = paramak.arc_tokamak_from_plasma(
+        radial_build=[
+            (paramak.LayerType.GAP, 85),
+            (paramak.LayerType.SOLID, 60, "central_column"),
+            (paramak.LayerType.SOLID, 80, "tf coil"),
+            (paramak.LayerType.GAP, 100),
+            (paramak.LayerType.SOLID, 3),
+            (paramak.LayerType.SOLID, 3),
+            (paramak.LayerType.SOLID, 2),
+            (paramak.LayerType.SOLID, 2),
+            (paramak.LayerType.GAP, 10),
+            (paramak.LayerType.PLASMA, 240),
+            (paramak.LayerType.GAP, 10),
+            (paramak.LayerType.SOLID, 2, "first_wall"),
+            (paramak.LayerType.SOLID, 2, "inner_vessel"),
+            (paramak.LayerType.SOLID, 3, "flibe_channel"),
+            (paramak.LayerType.SOLID, 3, "outer_vessel"),
+        ],
+        elongation=1.85,
+        triangularity=0.6,
+        rotation_angle=180,
+        blanket_name="flibe_blanket",
+        tank_params={
+            "inboard_thickness": 80.0,
+            "outboard_thickness": 120.0,
+            "top_thickness": 140.0,
+            "outboard_corner_chamfer": (180.0, 280.0),
+            "corner_radius": 8.0,
+            "neutron_shield_thickness": 40.0,
+            "neutron_shield_flibe_gap": 10.0,
+            "neutron_shield_uniform": True,
+            "neutron_shield_poloidal_start": -40.0,
+            "neutron_shield_poloidal_end": 40.0,
+        },
+        tank_layers=[
+            (paramak.LayerType.SOLID, 2, "tank_wall"),
+            (paramak.LayerType.SOLID, 8, "outer_shield"),
+        ],
+    )
+
+
 Tank parameters (``tank_params``)
 --------------------------------
 
