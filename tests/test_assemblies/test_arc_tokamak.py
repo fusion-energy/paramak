@@ -407,3 +407,24 @@ def test_arc_tokamak_filleted_neutron_shield_is_one_solid():
     )
     assert "neutron_shield" in reactor.names()
     assert "neutron_shield_1" not in reactor.names()
+
+
+def test_arc_tokamak_neutron_shield_peaks_near_midplane_for_asymmetric_tank():
+    reactor = paramak.arc_tokamak(
+        _base_arc_radial_build(),
+        _base_arc_vertical_build(),
+        rotation_angle=90,
+        tank_params={
+            "inboard_thickness": 80.0,
+            "top_thickness": 160.0,
+            "bottom_thickness": 50.0,
+            "neutron_shield_thickness": 60.0,
+        },
+    )
+    shield = reactor._tokamak_build["part_2d"]["neutron_shield"][0]
+
+    def width_at(z):
+        box = shield.intersect(paramak.assemblies.cross_section.rectangle_face(100.0, 500.0, z - 0.5, z + 0.5)).BoundingBox()
+        return box.xmax - box.xmin
+
+    assert width_at(0.0) > width_at(60.0)

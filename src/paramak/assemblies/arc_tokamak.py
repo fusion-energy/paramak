@@ -498,7 +498,9 @@ def _build_inboard_neutron_shield(
             dense_chain = [*dense_chain[:mid_idx], *mids, *dense_chain[mid_idx:]]
 
     z_bot_full, z_top_full = dense_chain[0][1], dense_chain[-1][1]
-    z_mid = 0.5 * (z_bot_full + z_top_full)
+    # the plasma is centred on z = 0, so the shield peaks there even when the tank
+    # extends further above the plasma than below it (top_thickness != bottom_thickness)
+    z_mid = 0.0
     v_frac = params["neutron_shield_vertical_fraction"]
     if v_frac < 1.0 - 1e-9:
         z_lo = z_mid - v_frac * (z_mid - z_bot_full)
