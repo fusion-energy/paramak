@@ -29,7 +29,10 @@ from ..workplanes.blanket_from_plasma import (
 )
 from ..workplanes.plasma_simplified import plasma_simplified_points
 from .assembly import Assembly
-from .cross_section import moved_part, named_part, profile_face, rectangle_face, revolve_cross_section
+from .cross_section import (
+    moved_part, named_part, pf_coil_profiles, profile_face, rectangle_face, revolve_cross_section,
+    validate_pf_coil_extra_shapes,
+)
 from .poloidal import (
     SegmentBuild,
     get_poloidal_segment_angles,
@@ -382,6 +385,7 @@ def tokamak_from_plasma(
     poloidal_build: SegmentBuild | None = None,
     toroidal_build: SegmentBuild | None = None,
     rotation_start_angle: float = 0.0,
+    poloidal_field_coils: Sequence[tuple[tuple[float, float], float, float, float]] | None = None,
 ) -> Assembly:
     """
     Creates a tokamak fusion reactor from a radial build and plasma parameters.
@@ -403,6 +407,11 @@ def tokamak_from_plasma(
             are named "<original part name>_1", "<original part name>_2", and so on,
             numbered by height, then distance from the z axis, then angle around it.
             The vacuum remains one assembly part even if a cut leaves it with multiple solids.
+        poloidal_field_coils: Optional rectangular coils specified as
+            ((radius, height), winding_width, winding_height, casing_thickness).
+            Dimensions are in cm. Each coil and its case are revolved with the
+            reactor and named pf_coil_N and pf_coil_case_N. Coils must not
+            overlap each other, the plasma, or extra shapes. Their rotation follows the reactor.
         extra_intersect_shapes: A list of extra shapes to intersect the reactor with. Defaults to [].
             The intersect shapes are also cut out of the layers, so they can split a
             layer or segment into numbered parts in the same way as extra_cut_shapes.
@@ -475,6 +484,7 @@ def tokamak_from_plasma(
         colors=colors,
         poloidal_build=poloidal_build,
         toroidal_build=toroidal_build,
+        poloidal_field_coils=poloidal_field_coils,
     )
 
 
@@ -489,6 +499,7 @@ def tokamak(
     poloidal_build: SegmentBuild | None = None,
     toroidal_build: SegmentBuild | None = None,
     rotation_start_angle: float = 0.0,
+    poloidal_field_coils: Sequence[tuple[tuple[float, float], float, float, float]] | None = None,
 ) -> Assembly:
     """
     Creates a tokamak fusion reactor from a radial and vertical build.
@@ -515,6 +526,11 @@ def tokamak(
             are named "<original part name>_1", "<original part name>_2", and so on,
             numbered by height, then distance from the z axis, then angle around it.
             The vacuum remains one assembly part even if a cut leaves it with multiple solids.
+        poloidal_field_coils: Optional rectangular coils specified as
+            ((radius, height), winding_width, winding_height, casing_thickness).
+            Dimensions are in cm. Coils and cases are named pf_coil_N and
+            pf_coil_case_N and follow the reactor's rotation. They must not
+            overlap each other, the plasma, or extra shapes.
         extra_intersect_shapes: A list of extra shapes to intersect the reactor with. Defaults to [].
             The intersect shapes are also cut out of the layers, so they can split a
             layer or segment into numbered parts in the same way as extra_cut_shapes.
@@ -631,7 +647,11 @@ def tokamak(
     profiles = (
         [faces for _, faces in column_profiles] + [faces for _, faces, _ in layer_profiles] + [[plasma_profile], vacuum]
     )
-    solids = revolve_cross_section(dict(enumerate(profiles)), rotation_angle)
+    coil_profiles = pf_coil_profiles(poloidal_field_coils, plasma_profile)
+    cross_section = {name: faces for name, faces in coil_profiles}
+    cross_section.update(enumerate(profiles))
+    solids = revolve_cross_section(cross_section, rotation_angle)
+    coils = [named_part(solids[name], name) for name, _ in coil_profiles]
     inner_radial_build = [named_part(solids[index], name) for index, (name, _) in enumerate(column_profiles)]
     blanket_layers = [
         named_part(solids[len(column_profiles) + index], name, layer_name)
@@ -652,6 +672,8 @@ def tokamak(
     # the reactor is built from 0 degrees then moved to rotation_start_angle,
     # before the extra shapes are applied as they are given in their final position
     rotation = cq.Location(cq.Vector(0, 0, 0), cq.Vector(0, 0, 1), rotation_start_angle)
+    coils = [moved_part(entry, rotation) for entry in coils]
+    validate_pf_coil_extra_shapes(coils, [*extra_cut_shapes, *extra_intersect_shapes])
     plasma = moved_part(plasma, rotation)
     vacuum = moved_part(vacuum, rotation)
     inner_radial_build = [moved_part(entry, rotation) for entry in inner_radial_build]
@@ -661,9 +683,15 @@ def tokamak(
         extra_cut_shapes, extra_intersect_shapes, inner_radial_build, blanket_layers
     )
 
-    validate_unique_assembly_names([*cut_names, *intersect_names, *layer_names, "plasma", VACUUM_NAME], "tokamak()")
+    validate_unique_assembly_names(
+        [*(entry.name for entry in coils), *cut_names, *intersect_names, *layer_names, "plasma", VACUUM_NAME],
+        "tokamak()",
+    )
 
     my_assembly = Assembly()
+
+    for entry in coils:
+        my_assembly.add(entry, name=entry.name, color=cq.Color(*resolve_assembly_color(entry.name, None, colors)))
 
     for entry, name in zip(extra_cut_shapes, cut_names):
         if not isinstance(entry, cq.Workplane):

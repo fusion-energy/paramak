@@ -25,7 +25,7 @@ from OCP.gp import gp_Ax1, gp_Dir, gp_Pnt
 from OCP.ShapeUpgrade import ShapeUpgrade_ShapeDivideClosedEdges
 from OCP.TopoDS import TopoDS_Compound, TopoDS_Iterator
 
-from ..utils import create_wire_workplane_from_points
+from ..utils import create_wire_workplane_from_points, validate_number, validate_positive
 
 
 def profile_face(points) -> cq.Face:
@@ -44,6 +44,46 @@ def rectangle_face(r_min: float, r_max: float, z_min: float, z_max: float) -> cq
     """Returns a rectangular profile in the XZ plane."""
     corners = [(r_min, z_max), (r_max, z_max), (r_max, z_min), (r_min, z_min)]
     return profile_face([(r, z, "straight") for r, z in corners + corners[:1]])
+
+
+def pf_coil_profiles(coils, plasma):
+    """Create winding-pack and casing profiles for rectangular PF coils."""
+    parts = []
+    outer_faces = []
+    for index, spec in enumerate(coils or (), 1):
+        center, width, height, thickness = spec
+        r, z = center
+        for value, name in ((r, "center radius"), (z, "center height")):
+            validate_number(value, name)
+        for value, name in ((width, "width"), (height, "height"), (thickness, "casing thickness")):
+            validate_positive(value, name)
+        if r - width / 2 - thickness <= 0:
+            raise ValueError(f"PF coil {index} casing must be outside the rotation axis.")
+        core = rectangle_face(r - width / 2, r + width / 2, z - height / 2, z + height / 2)
+        outer = rectangle_face(
+            r - width / 2 - thickness, r + width / 2 + thickness,
+            z - height / 2 - thickness, z + height / 2 + thickness,
+        )
+        if outer.intersect(plasma).Area() > 1e-8:
+            raise ValueError(f"PF coil {index} overlaps the plasma.")
+        if any(outer.intersect(other).Area() > 1e-8 for other in outer_faces):
+            raise ValueError(f"PF coil {index} overlaps another PF coil.")
+        outer_faces.append(outer)
+        parts.extend(((f"pf_coil_{index}", [core]), (f"pf_coil_case_{index}", outer.cut(core).Faces())))
+    return parts
+
+
+def validate_pf_coil_extra_shapes(coils, extra_shapes):
+    """Reject extra parts that overlap coils already present in the assembly."""
+    if not coils:
+        return
+    for extra in extra_shapes:
+        if not isinstance(extra, cq.Workplane):
+            raise TypeError(f"Extra shapes must be cadquery Workplanes, not {type(extra)}")
+        for shape in extra.vals():
+            for coil in coils:
+                if shape.intersect(coil.val()).Volume() > 1e-6:
+                    raise ValueError(f"Extra shape overlaps {coil.name}.")
 
 
 def _compound(shapes) -> TopoDS_Compound:
@@ -135,7 +175,7 @@ def revolve_cross_section(
             parts[later] = remaining
         pieces, owners, overlaps = _split(*flatten())
         if overlaps:
-            raise RuntimeError(f"The 2D profiles of these parts still overlap: {sorted(overlaps)}")
+            raise RuntimeError(f"The 2D profiles of these parts still overlap: {sorted(overlaps, key=str)}")
 
     compound = _compound(pieces)
     if rotation_angle >= 360:
