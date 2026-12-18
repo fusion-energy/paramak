@@ -881,7 +881,15 @@ def arc_tokamak(
             new_faces = []
             for face in col_faces:
                 cb = face.BoundingBox()
-                new_faces.append(rectangle_face(cb.xmin, cb.xmax, tank_outer_bbox.zmin, tank_outer_bbox.zmax))
+                # only ever extended, a vertical_build taller than the tank keeps its column height
+                new_faces.append(
+                    rectangle_face(
+                        cb.xmin,
+                        cb.xmax,
+                        min(cb.zmin, tank_outer_bbox.zmin),
+                        max(cb.zmax, tank_outer_bbox.zmax),
+                    )
+                )
             extended_columns.append((col_name, new_faces))
         column_profiles = extended_columns
 

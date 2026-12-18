@@ -462,3 +462,36 @@ def test_arc_tokamak_default_inboard_thickness_fits_centre_column():
         rotation_angle=90,
     )
     assert {"cs", "tf", "blanket", "tank_wall"} <= set(reactor.names())
+
+
+def test_arc_tokamak_keeps_centre_column_taller_than_tank():
+    # extra vertical_build entries set the centre column height, as in tokamak()
+    reactor = paramak.arc_tokamak(
+        radial_build=[
+            (L.GAP, 100),
+            (L.SOLID, 50, "cc"),
+            (L.GAP, 180),
+            (L.SOLID, 3),
+            (L.SOLID, 2),
+            (L.GAP, 15),
+            (L.PLASMA, 240),
+            (L.GAP, 15),
+            (L.SOLID, 2, "fw"),
+            (L.SOLID, 3, "vv"),
+        ],
+        vertical_build=[
+            (L.SOLID, 400),
+            (L.SOLID, 3),
+            (L.SOLID, 2),
+            (L.GAP, 30),
+            (L.PLASMA, 440),
+            (L.GAP, 30),
+            (L.SOLID, 2),
+            (L.SOLID, 3),
+            (L.SOLID, 400),
+        ],
+        rotation_angle=90,
+    )
+    column = next(obj.moved(loc) for obj, name, loc, _ in reactor if name.endswith("cc"))
+    assert column.BoundingBox().zmax == pytest.approx(655.0)
+    assert column.BoundingBox().zmin == pytest.approx(-655.0)
