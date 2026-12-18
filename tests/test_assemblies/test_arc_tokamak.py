@@ -879,3 +879,113 @@ def test_arc_tokamak_outboard_corner_chamfer_validation():
         )
 
 
+def test_arc_tokamak_neutron_shield_tapered_min_thickness(tmp_path):
+    inboard_reactor = paramak.arc_tokamak(
+        radial_build=_base_arc_radial_build(),
+        vertical_build=_base_arc_vertical_build(),
+        triangularity=0.6,
+        rotation_angle=90,
+        tank_params={
+            "inboard_thickness": 80.0,
+            "outboard_thickness": 120.0,
+            "top_thickness": 140.0,
+            "neutron_shield_thickness": 55.0,
+            "neutron_shield_taper": 5.0,
+            "neutron_shield_min_thickness": 15.0,
+            "neutron_shield_flibe_gap": 10.0,
+        },
+    )
+    shield_2d = inboard_reactor._tokamak_build["part_2d"]["neutron_shield"][0]
+    assert shield_2d.isValid()
+
+    def _width_at_z(z_val: float) -> float:
+        bb = shield_2d.intersect(
+            paramak.assemblies.cross_section.rectangle_face(0.0, 600.0, z_val - 0.5, z_val + 0.5)
+        ).BoundingBox()
+        return bb.xmax - bb.xmin
+
+    mid_width = _width_at_z(0.0)
+    upper_width = _width_at_z(150.0)
+    near_tip_width = _width_at_z(240.0)
+    assert mid_width == pytest.approx(55.0, abs=1.0)
+    # Taper drops toward the floor then stabilizes at >= 15 cm instead of going to 0
+    assert near_tip_width >= 14.5
+    assert upper_width >= 14.5
+    assert mid_width > upper_width
+    _assert_zero_imprint_overlaps(inboard_reactor)
+
+    poloidal_reactor = paramak.arc_tokamak(
+        radial_build=_base_arc_radial_build(),
+        vertical_build=_base_arc_vertical_build(),
+        triangularity=0.6,
+        rotation_angle=90,
+        tank_params={
+            "inboard_thickness": 80.0,
+            "outboard_thickness": 120.0,
+            "top_thickness": 140.0,
+            "neutron_shield_thickness": 50.0,
+            "neutron_shield_taper": 4.0,
+            "neutron_shield_min_thickness": 12.0,
+            "neutron_shield_poloidal_start": 120.0,
+            "neutron_shield_poloidal_end": 240.0,
+            "neutron_shield_flibe_gap": 10.0,
+        },
+    )
+    pol_2d = poloidal_reactor._tokamak_build["part_2d"]["neutron_shield"][0]
+    assert pol_2d.isValid()
+    _assert_zero_imprint_overlaps(poloidal_reactor)
+
+    step_path = tmp_path / "arc_min_thickness_shield.step"
+    poloidal_reactor.export(str(step_path))
+    reimported = cq.importers.importStep(str(step_path))
+    shells = reimported.shells().vals()
+    assert shells and all(shell.Closed() for shell in shells)
+
+
+def test_arc_tokamak_neutron_shield_min_thickness_validation():
+    common = dict(
+        radial_build=_base_arc_radial_build(),
+        vertical_build=_base_arc_vertical_build(),
+        triangularity=0.6,
+        rotation_angle=90,
+    )
+
+    with pytest.raises(ValueError, match="neutron_shield_min_thickness"):
+        paramak.arc_tokamak(
+            **common,
+            tank_params={"neutron_shield_thickness": 40.0, "neutron_shield_min_thickness": -5.0},
+        )
+
+    with pytest.raises(ValueError, match="cannot exceed"):
+        paramak.arc_tokamak(
+            **common,
+            tank_params={"neutron_shield_thickness": 40.0, "neutron_shield_min_thickness": 50.0},
+        )
+
+    with pytest.raises(ValueError, match="must be a non-negative number"):
+        paramak.arc_tokamak(
+            **common,
+            tank_params={"neutron_shield_thickness": 40.0, "neutron_shield_min_thickness": True},
+        )
+
+    with pytest.warns(UserWarning, match="ignored when neutron_shield_uniform=True"):
+        paramak.arc_tokamak(
+            **common,
+            tank_params={
+                "neutron_shield_thickness": 30.0,
+                "neutron_shield_uniform": True,
+                "neutron_shield_min_thickness": 10.0,
+            },
+        )
+
+    with pytest.raises(ValueError, match="can not be combined with it"):
+        paramak.arc_tokamak(
+            **common,
+            tank_params={
+                "tank_points": [(250.0, -320.0), (780.0, -320.0), (780.0, 320.0), (250.0, 320.0)],
+                "neutron_shield_thickness": 40.0,
+                "neutron_shield_min_thickness": 10.0,
+            },
+        )
+
+

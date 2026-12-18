@@ -53,9 +53,11 @@ ARC_TANK_PARAM_KEYS = {
     "corner_radius",
     "tank_points",
     "neutron_shield_thickness",
+    "neutron_shield_min_thickness",
     "neutron_shield_name",
     "neutron_shield_flibe_gap",
     "neutron_shield_taper",
+    "neutron_shield_min_thickness",
     "neutron_shield_vertical_fraction",
     "neutron_shield_uniform",
     "neutron_shield_poloidal_start",
@@ -76,6 +78,7 @@ ARC_STEPPED_TANK_ONLY_KEYS = {
     "top_slope_fraction",
     "outboard_corner_chamfer",
     "neutron_shield_taper",
+    "neutron_shield_min_thickness",
     "neutron_shield_vertical_fraction",
 }
 
@@ -135,6 +138,17 @@ def _resolve_tank_params(tank_params, minor_radius, r_v_min, r_v_max, z_v_min, z
 
     neutron_shield_thickness = float(_get("neutron_shield_thickness", 0.0))
     validate_non_negative(neutron_shield_thickness, "tank_params['neutron_shield_thickness']")
+    raw_min_t = params_in.get("neutron_shield_min_thickness")
+    neutron_shield_min_thickness = 0.0
+    if raw_min_t is not None:
+        if isinstance(raw_min_t, bool) or not isinstance(raw_min_t, (int, float)):
+            raise ValueError("tank_params['neutron_shield_min_thickness'] must be a non-negative number.")
+        neutron_shield_min_thickness = float(raw_min_t)
+        validate_non_negative(neutron_shield_min_thickness, "tank_params['neutron_shield_min_thickness']")
+    if neutron_shield_min_thickness > neutron_shield_thickness + 1e-9:
+        raise ValueError(
+            "tank_params['neutron_shield_min_thickness'] cannot exceed tank_params['neutron_shield_thickness']."
+        )
     neutron_shield_name = _get("neutron_shield_name", "neutron_shield")
     if not isinstance(neutron_shield_name, str) or not neutron_shield_name.strip():
         raise ValueError("tank_params['neutron_shield_name'] must be a non-empty string.")
@@ -182,6 +196,7 @@ def _resolve_tank_params(tank_params, minor_radius, r_v_min, r_v_max, z_v_min, z
             )
 
     taper_supplied = params_in.get("neutron_shield_taper") is not None
+    min_t_supplied = raw_min_t is not None
     if raw_uniform is not None:
         neutron_shield_uniform = raw_uniform
         if neutron_shield_uniform and taper_supplied:
@@ -190,7 +205,13 @@ def _resolve_tank_params(tank_params, minor_radius, r_v_min, r_v_max, z_v_min, z
                 UserWarning,
                 stacklevel=3,
             )
-    elif poloidal_start is not None and not taper_supplied:
+        if neutron_shield_uniform and min_t_supplied:
+            warnings.warn(
+                "tank_params['neutron_shield_min_thickness'] is ignored when neutron_shield_uniform=True.",
+                UserWarning,
+                stacklevel=3,
+            )
+    elif poloidal_start is not None and not taper_supplied and not min_t_supplied:
         neutron_shield_uniform = True
     else:
         neutron_shield_uniform = False
@@ -199,6 +220,7 @@ def _resolve_tank_params(tank_params, minor_radius, r_v_min, r_v_max, z_v_min, z
         disallowed = set(ARC_STEPPED_TANK_ONLY_KEYS)
         if poloidal_start is not None and not neutron_shield_uniform:
             disallowed.discard("neutron_shield_taper")
+            disallowed.discard("neutron_shield_min_thickness")
         unused = sorted(key for key in disallowed if params_in.get(key) is not None)
         if unused:
             raise ValueError(
@@ -219,6 +241,7 @@ def _resolve_tank_params(tank_params, minor_radius, r_v_min, r_v_max, z_v_min, z
             "tank_points": cleaned_pts,
             "corner_radius": corner_radius,
             "neutron_shield_thickness": neutron_shield_thickness,
+            "neutron_shield_min_thickness": neutron_shield_min_thickness,
             "neutron_shield_name": neutron_shield_name,
             "neutron_shield_flibe_gap": neutron_shield_flibe_gap,
             "neutron_shield_taper": neutron_shield_taper,
@@ -314,6 +337,7 @@ def _resolve_tank_params(tank_params, minor_radius, r_v_min, r_v_max, z_v_min, z
         "outboard_corner_chamfer": outboard_corner_chamfer,
         "corner_radius": corner_radius,
         "neutron_shield_thickness": neutron_shield_thickness,
+        "neutron_shield_min_thickness": neutron_shield_min_thickness,
         "neutron_shield_name": neutron_shield_name,
         "neutron_shield_flibe_gap": neutron_shield_flibe_gap,
         "neutron_shield_taper": neutron_shield_taper,
@@ -650,7 +674,7 @@ def _poloidal_wedge_face(major_radius, theta_a, theta_b, tb):
     return profile_face([(r, z, "straight") for r, z in pts])
 
 
-def _tapered_poloidal_shield_face(tank_inner_face, major_radius, theta_a, theta_b, shield_t, taper):
+def _tapered_poloidal_shield_face(tank_inner_face, major_radius, theta_a, theta_b, shield_t, taper, min_t=0.0):
     """Builds a tapered 2D shield profile along tank_inner_face over [theta_a, theta_b]."""
     span = theta_b - theta_a
     theta_mid = 0.5 * (theta_a + theta_b)
@@ -674,7 +698,7 @@ def _tapered_poloidal_shield_face(tank_inner_face, major_radius, theta_a, theta_
         samples.extend(_ray_hits(theta_a))
         samples.extend(_ray_hits(theta_b))
     for edge in wire.Edges():
-        n_sub = 2 if edge.geomType() == "LINE" else max(8, math.ceil(edge.Length() / 6.0))
+        n_sub = max(6, math.ceil(edge.Length() / 12.0)) if edge.geomType() == "LINE" else max(8, math.ceil(edge.Length() / 6.0))
         for i in range(n_sub + 1):
             pt = edge.positionAt(i / n_sub)
             ang = _unwrap(math.degrees(math.atan2(pt.z, pt.x - major_radius)))
@@ -706,7 +730,7 @@ def _tapered_poloidal_shield_face(tank_inner_face, major_radius, theta_a, theta_
         if nr * (major_radius - p_cur[1]) + nz * (-p_cur[2]) < 0:
             nr, nz = -nr, -nz
         u = min(1.0, abs(p_cur[0] - theta_mid) / half_span)
-        t_local = shield_t * math.exp(-taper * u * u) * max(0.0, 1.0 - u * u)
+        t_local = max(min_t, shield_t * math.exp(-taper * u * u) * max(0.0, 1.0 - u * u))
         right_pts.append((p_cur[1] + t_local * nr, p_cur[2] + t_local * nz))
 
     wall_ring = [(r_val, z_val) for _, r_val, z_val in chain]
@@ -750,7 +774,13 @@ def _build_inboard_neutron_shield(
             shield_region = bulk_comp.intersect(band).intersect(wedge).cut(ov_cleared)
         else:
             shield_raw = _tapered_poloidal_shield_face(
-                tank_inner_face, major_radius, p_start, p_end, shield_t, params["neutron_shield_taper"]
+                tank_inner_face,
+                major_radius,
+                p_start,
+                p_end,
+                shield_t,
+                params["neutron_shield_taper"],
+                min_t=params["neutron_shield_min_thickness"],
             )
             shield_region = (
                 bulk_comp.intersect(shield_raw).intersect(wedge).cut(ov_cleared)
@@ -864,9 +894,25 @@ def _build_inboard_neutron_shield(
         ])
         shield_region = bulk_comp.intersect(band).intersect(inboard_clip).cut(ov_cleared)
     else:
+        min_t = params["neutron_shield_min_thickness"]
+        if min_t > 0.0:
+            fine_chain = [dense_chain[0]]
+            for pt in dense_chain[1:]:
+                seg_len = math.hypot(pt[0] - fine_chain[-1][0], pt[1] - fine_chain[-1][1])
+                n_steps = max(1, math.ceil(seg_len / 12.0))
+                p0 = fine_chain[-1]
+                for step in range(1, n_steps + 1):
+                    frac = step / n_steps
+                    fine_chain.append((p0[0] + frac * (pt[0] - p0[0]), p0[1] + frac * (pt[1] - p0[1])))
+            dense_chain = fine_chain
+
+        start_idx = 0 if min_t > 0.0 else 1
+        end_idx = len(dense_chain) if min_t > 0.0 else len(dense_chain) - 1
         right_pts = []
-        for idx in range(1, len(dense_chain) - 1):
-            p_prev, p_cur, p_next = dense_chain[idx - 1], dense_chain[idx], dense_chain[idx + 1]
+        for idx in range(start_idx, end_idx):
+            p_prev = dense_chain[max(0, idx - 1)]
+            p_cur = dense_chain[idx]
+            p_next = dense_chain[min(len(dense_chain) - 1, idx + 1)]
             tr = p_next[0] - p_prev[0]
             tz = p_next[1] - p_prev[1]
             norm = math.hypot(tr, tz)
@@ -876,13 +922,16 @@ def _build_inboard_neutron_shield(
             nr, nz = tz / norm, -tr / norm
             half_span = max(z_top - z_mid, 1e-6) if p_cur[1] >= z_mid else max(z_mid - z_bot, 1e-6)
             u = min(1.0, abs(p_cur[1] - z_mid) / half_span)
-            t_local = shield_t * math.exp(-taper * u * u) * max(0.0, 1.0 - u * u)
+            t_local = max(min_t, shield_t * math.exp(-taper * u * u) * max(0.0, 1.0 - u * u))
             # measure the thickness from the (possibly filleted) wall, otherwise a fillet
             # deeper than the thin tapered shield cuts it into separate sliver solids
             offset = _wall_inset(p_cur, nr, nz) + t_local
             right_pts.append((p_cur[0] + offset * nr, p_cur[1] + offset * nz))
 
-        poly = [dense_chain[0], *right_pts, dense_chain[-1], *reversed(dense_chain[:-1])]
+        if min_t > 0.0:
+            poly = [*dense_chain, *reversed(right_pts)]
+        else:
+            poly = [dense_chain[0], *right_pts, dense_chain[-1], *reversed(dense_chain[:-1])]
         shield_raw = profile_face([(r, z, "straight") for r, z in [*poly, poly[0]]])
         shield_region = bulk_comp.intersect(shield_raw).cut(ov_cleared)
 
@@ -1040,6 +1089,10 @@ def arc_tokamak(
             - ``corner_radius`` (float >= 0): fillet radius on tank corners (cm).
             - ``neutron_shield_thickness`` (float >= 0): midplane radial
               thickness (cm) of the tapered inboard neutron shield (default ``0.0``).
+            - ``neutron_shield_min_thickness`` (float >= 0): optional minimum
+              thickness floor (cm, default ``0.0``) for tapered neutron shields
+              (``0 <= val <= neutron_shield_thickness``). Once the tapered
+              profile drops to this thickness it stays flat to the shield ends.
             - ``neutron_shield_name`` (str): part name for the neutron shield
               (default ``"neutron_shield"``).
             - ``neutron_shield_flibe_gap`` (float >= 0 or ``None``): explicit
@@ -1055,7 +1108,8 @@ def arc_tokamak(
               builds a constant-thickness shield lining the tank wall rather than
               tapering to zero at the ends. Defaults to ``True`` when
               ``neutron_shield_poloidal_start`` / ``neutron_shield_poloidal_end``
-              are set without ``neutron_shield_taper``, and ``False`` otherwise.
+              are set without ``neutron_shield_taper`` or
+              ``neutron_shield_min_thickness``, and ``False`` otherwise.
             - ``neutron_shield_poloidal_start``, ``neutron_shield_poloidal_end``
               (float or ``None``): optional poloidal start and end angles in
               degrees (measured anti-clockwise from outboard midplane around
