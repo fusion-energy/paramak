@@ -56,6 +56,9 @@ ARC_TANK_PARAM_KEYS = {
     "neutron_shield_flibe_gap",
     "neutron_shield_taper",
     "neutron_shield_vertical_fraction",
+    "neutron_shield_uniform",
+    "neutron_shield_poloidal_start",
+    "neutron_shield_poloidal_end",
 }
 
 # keys that shape the stepped D-tank and its tapered neutron shield, which have no
@@ -144,8 +147,57 @@ def _resolve_tank_params(tank_params, minor_radius, r_v_min, r_v_max, z_v_min, z
     if not (0.0 < neutron_shield_vertical_fraction <= 1.0) or not math.isfinite(neutron_shield_vertical_fraction):
         raise ValueError("tank_params['neutron_shield_vertical_fraction'] must be in (0.0, 1.0].")
 
+    raw_uniform = params_in.get("neutron_shield_uniform")
+    if raw_uniform is not None and not isinstance(raw_uniform, bool):
+        raise TypeError(
+            f"tank_params['neutron_shield_uniform'] must be a bool or None, not {type(raw_uniform).__name__}."
+        )
+
+    raw_p_start = params_in.get("neutron_shield_poloidal_start")
+    raw_p_end = params_in.get("neutron_shield_poloidal_end")
+    if (raw_p_start is None) != (raw_p_end is None):
+        raise ValueError(
+            "tank_params['neutron_shield_poloidal_start'] and "
+            "tank_params['neutron_shield_poloidal_end'] must both be provided together."
+        )
+    poloidal_start = None
+    poloidal_end = None
+    if raw_p_start is not None:
+        if params_in.get("neutron_shield_vertical_fraction") is not None:
+            raise ValueError(
+                "tank_params['neutron_shield_vertical_fraction'] cannot be combined with "
+                "neutron_shield_poloidal_start / neutron_shield_poloidal_end."
+            )
+        poloidal_start = float(raw_p_start)
+        poloidal_end = float(raw_p_end)
+        validate_number_safe(poloidal_start, "tank_params['neutron_shield_poloidal_start']")
+        validate_number_safe(poloidal_end, "tank_params['neutron_shield_poloidal_end']")
+        poloidal_span = poloidal_end - poloidal_start
+        if not (0.0 < poloidal_span <= 360.0 + 1e-9):
+            raise ValueError(
+                "tank_params['neutron_shield_poloidal_end'] must be greater than "
+                "neutron_shield_poloidal_start by at most 360 degrees."
+            )
+
+    taper_supplied = params_in.get("neutron_shield_taper") is not None
+    if raw_uniform is not None:
+        neutron_shield_uniform = raw_uniform
+        if neutron_shield_uniform and taper_supplied:
+            warnings.warn(
+                "tank_params['neutron_shield_taper'] is ignored when neutron_shield_uniform=True.",
+                UserWarning,
+                stacklevel=3,
+            )
+    elif poloidal_start is not None and not taper_supplied:
+        neutron_shield_uniform = True
+    else:
+        neutron_shield_uniform = False
+
     if tank_points is not None:
-        unused = sorted(key for key in ARC_STEPPED_TANK_ONLY_KEYS if params_in.get(key) is not None)
+        disallowed = set(ARC_STEPPED_TANK_ONLY_KEYS)
+        if poloidal_start is not None and not neutron_shield_uniform:
+            disallowed.discard("neutron_shield_taper")
+        unused = sorted(key for key in disallowed if params_in.get(key) is not None)
         if unused:
             raise ValueError(
                 "tank_params['tank_points'] replaces the stepped D-tank, so these keys would have no "
@@ -169,6 +221,9 @@ def _resolve_tank_params(tank_params, minor_radius, r_v_min, r_v_max, z_v_min, z
             "neutron_shield_flibe_gap": neutron_shield_flibe_gap,
             "neutron_shield_taper": neutron_shield_taper,
             "neutron_shield_vertical_fraction": neutron_shield_vertical_fraction,
+            "neutron_shield_uniform": neutron_shield_uniform,
+            "neutron_shield_poloidal_start": poloidal_start,
+            "neutron_shield_poloidal_end": poloidal_end,
         }
 
     default_inboard = min(max(0.35 * minor_radius, 30.0), max(0.75 * r_v_min, 10.0))
@@ -232,6 +287,9 @@ def _resolve_tank_params(tank_params, minor_radius, r_v_min, r_v_max, z_v_min, z
         "neutron_shield_flibe_gap": neutron_shield_flibe_gap,
         "neutron_shield_taper": neutron_shield_taper,
         "neutron_shield_vertical_fraction": neutron_shield_vertical_fraction,
+        "neutron_shield_uniform": neutron_shield_uniform,
+        "neutron_shield_poloidal_start": poloidal_start,
+        "neutron_shield_poloidal_end": poloidal_end,
     }
 
 
@@ -301,28 +359,49 @@ def _rounded_closed_face(pts, corner_radius):
     return face
 
 
-def _offset_closed_face(face, dist, join_type):
-    """Offsets a closed XZ Face outward (to strictly larger area) by dist."""
+def _offset_or_inset_face(face, dist, join_type, outward=True):
+    """Offsets a closed XZ Face outward (to larger area) or inward (to smaller area) by dist."""
     def _faces_from_offset(offset_dist):
-        off = BRepOffsetAPI_MakeOffset(face.wrapped, join_type)
-        off.Perform(offset_dist)
-        wires = cq.Shape(off.Shape()).Wires()
-        return [cq.Face.makeFromWires(w) for w in wires]
+        try:
+            off = BRepOffsetAPI_MakeOffset(face.wrapped, join_type)
+            off.Perform(offset_dist)
+            wires = cq.Shape(off.Shape()).Wires()
+            return [f for w in wires if (f := cq.Face.makeFromWires(w)).Area() > 1e-4]
+        except Exception:
+            return []
 
-    faces_pos = _faces_from_offset(dist)
-    if faces_pos and sum(f.Area() for f in faces_pos) > face.Area():
-        result = faces_pos[0] if len(faces_pos) == 1 else faces_pos[0].fuse(*faces_pos[1:]).clean()
-    else:
-        faces_neg = _faces_from_offset(-dist)
-        if not faces_neg:
+    orig_area = face.Area()
+    candidates = (_faces_from_offset(dist), _faces_from_offset(-dist))
+    if not outward:
+        candidates = (candidates[1], candidates[0])
+
+    result = None
+    for cand in candidates:
+        area = sum(f.Area() for f in cand)
+        if cand and ((outward and area > orig_area) or (not outward and area < orig_area - 1e-4)):
+            result = cand[0] if len(cand) == 1 else cand[0].fuse(*cand[1:]).clean()
+            break
+    if result is None:
+        if outward:
             raise ValueError(f"Failed to offset ARC tank profile outward by {dist:g} cm.")
-        result = faces_neg[0] if len(faces_neg) == 1 else faces_neg[0].fuse(*faces_neg[1:]).clean()
+        return None
+
     if any(edge.geomType() == "OFFSET" for edge in result.Edges()):
         # Convert Geom_OffsetCurve edges to NURBS so revolved STEP exports keep closed shells
         result = cq.Face(BRepBuilderAPI_NurbsConvert(result.wrapped, False).Shape())
     if result.normalAt().y < 0:
         result = cq.Face(result.wrapped.Reversed())
     return result
+
+
+def _offset_closed_face(face, dist, join_type):
+    """Offsets a closed XZ Face outward (to strictly larger area) by dist."""
+    return _offset_or_inset_face(face, dist, join_type, outward=True)
+
+
+def _inset_closed_face(face, dist, join_type):
+    """Offsets a closed XZ Face inward (to strictly smaller area) by dist, or None if collapsed."""
+    return _offset_or_inset_face(face, dist, join_type, outward=False)
 
 
 def _build_arc_tank_points(params, minor_radius, r_v_min, r_v_max, z_v_min, z_v_max, outer_vessel_face):
@@ -470,24 +549,143 @@ def _clip_inboard_chain(chain, z_lo, z_hi):
     return dedup
 
 
+def _poloidal_wedge_face(major_radius, theta_a, theta_b, tb):
+    """Builds an XZ sector face centered at (major_radius, 0) covering [theta_a, theta_b]."""
+    span = theta_b - theta_a
+    if span >= 360.0 - 1e-6:
+        return rectangle_face(0.0, tb.xmax + 50.0, tb.zmin - 50.0, tb.zmax + 50.0)
+    radius = max(tb.xmax - major_radius, major_radius - tb.xmin, abs(tb.zmax), abs(tb.zmin)) * 2.0 + 50.0
+    n_arc = max(4, math.ceil(span / 5.0) + 1)
+    pts = [(major_radius, 0.0)]
+    for idx in range(n_arc):
+        angle = math.radians(theta_a + span * idx / (n_arc - 1))
+        pts.append((major_radius + radius * math.cos(angle), radius * math.sin(angle)))
+    pts.append((major_radius, 0.0))
+    return profile_face([(r, z, "straight") for r, z in pts])
+
+
+def _tapered_poloidal_shield_face(tank_inner_face, major_radius, theta_a, theta_b, shield_t, taper):
+    """Builds a tapered 2D shield profile along tank_inner_face over [theta_a, theta_b]."""
+    span = theta_b - theta_a
+    theta_mid = 0.5 * (theta_a + theta_b)
+    tb = tank_inner_face.BoundingBox()
+    ray_rad = max(tb.xmax - major_radius, major_radius - tb.xmin, abs(tb.zmax), abs(tb.zmin)) * 2.0 + 50.0
+    wire = tank_inner_face.outerWire()
+
+    def _unwrap(deg):
+        return theta_mid + ((deg - theta_mid + 180.0) % 360.0 - 180.0)
+
+    def _ray_hits(angle_deg):
+        rad = math.radians(angle_deg)
+        ray = cq.Edge.makeLine(
+            cq.Vector(major_radius, 0, 0),
+            cq.Vector(major_radius + ray_rad * math.cos(rad), 0, ray_rad * math.sin(rad)),
+        )
+        return [(angle_deg, v.Center().x, v.Center().z) for v in wire.intersect(ray).Vertices()]
+
+    samples = []
+    if span < 360.0 - 1e-6:
+        samples.extend(_ray_hits(theta_a))
+        samples.extend(_ray_hits(theta_b))
+    for edge in wire.Edges():
+        n_sub = 2 if edge.geomType() == "LINE" else max(8, math.ceil(edge.Length() / 6.0))
+        for i in range(n_sub + 1):
+            pt = edge.positionAt(i / n_sub)
+            ang = _unwrap(math.degrees(math.atan2(pt.z, pt.x - major_radius)))
+            if theta_a - 1e-3 <= ang <= theta_b + 1e-3:
+                samples.append((ang, pt.x, pt.z))
+
+    if not samples:
+        return None
+    samples.sort(key=lambda item: item[0])
+    chain = [samples[0]]
+    for ang, r_val, z_val in samples[1:]:
+        if math.hypot(r_val - chain[-1][1], z_val - chain[-1][2]) > 1e-4:
+            chain.append((ang, r_val, z_val))
+    if len(chain) < 3:
+        return None
+
+    half_span = max(0.5 * span, 1e-6)
+    right_pts = []
+    for idx in range(len(chain)):
+        p_prev = chain[max(0, idx - 1)]
+        p_cur = chain[idx]
+        p_next = chain[min(len(chain) - 1, idx + 1)]
+        tr = p_next[1] - p_prev[1]
+        tz = p_next[2] - p_prev[2]
+        norm = math.hypot(tr, tz)
+        if norm < 1e-9:
+            continue
+        nr, nz = -tz / norm, tr / norm
+        if nr * (major_radius - p_cur[1]) + nz * (-p_cur[2]) < 0:
+            nr, nz = -nr, -nz
+        u = min(1.0, abs(p_cur[0] - theta_mid) / half_span)
+        t_local = shield_t * math.exp(-taper * u * u) * max(0.0, 1.0 - u * u)
+        right_pts.append((p_cur[1] + t_local * nr, p_cur[2] + t_local * nz))
+
+    wall_ring = [(r_val, z_val) for _, r_val, z_val in chain]
+    poly = wall_ring + list(reversed(right_pts))
+    return profile_face([(r_val, z_val, "straight") for r_val, z_val in [*poly, poly[0]]])
+
+
 def _build_inboard_neutron_shield(
-    bulk_faces, tank_inner_face, outer_conformal_face, shield_t, inboard_ref, join_type, params
+    bulk_faces, tank_inner_face, outer_conformal_face, shield_t, inboard_ref, join_type, params, major_radius
 ):
-    """Carves a curved ARC-style inboard neutron shield inside the tank along the inboard wall and D-shoulders."""
+    """Carves a neutron shield inside the tank (tapered ARC inboard by default, or uniform / poloidal)."""
     bulk_comp = cq.Compound.makeCompound(bulk_faces)
     tb = tank_inner_face.BoundingBox()
     cb = outer_conformal_face.BoundingBox()
 
     explicit_gap = params.get("neutron_shield_flibe_gap")
-    if inboard_ref is not None:
-        inboard_chain = inboard_ref["inboard_chain"]
-        if explicit_gap is not None:
-            flibe_gap = explicit_gap
-        else:
-            inboard_clear = max(0.0, params["inboard_thickness"] - shield_t)
-            min_gap = min(2.0, 0.25 * params["inboard_thickness"])
-            flibe_gap = max(min_gap, min(15.0, 0.5 * inboard_clear))
+    if explicit_gap is not None:
+        flibe_gap = explicit_gap
+    elif inboard_ref is not None:
+        inboard_clear = max(0.0, params["inboard_thickness"] - shield_t)
+        min_gap = min(2.0, 0.25 * params["inboard_thickness"])
+        flibe_gap = max(min_gap, min(15.0, 0.5 * inboard_clear))
     else:
+        flibe_gap = 2.0
+
+    ov_cleared = (
+        outer_conformal_face
+        if flibe_gap == 0.0
+        else _offset_closed_face(outer_conformal_face, flibe_gap, join_type)
+    )
+
+    p_start = params.get("neutron_shield_poloidal_start")
+    p_end = params.get("neutron_shield_poloidal_end")
+    is_uniform = params.get("neutron_shield_uniform", False)
+
+    if p_start is not None:
+        wedge = _poloidal_wedge_face(major_radius, p_start, p_end, tb)
+        if is_uniform:
+            inset = _inset_closed_face(tank_inner_face, shield_t, join_type)
+            band = tank_inner_face if inset is None else tank_inner_face.cut(inset)
+            shield_region = bulk_comp.intersect(band).intersect(wedge).cut(ov_cleared)
+        else:
+            shield_raw = _tapered_poloidal_shield_face(
+                tank_inner_face, major_radius, p_start, p_end, shield_t, params["neutron_shield_taper"]
+            )
+            shield_region = (
+                bulk_comp.intersect(shield_raw).intersect(wedge).cut(ov_cleared)
+                if shield_raw is not None
+                else cq.Compound.makeCompound([])
+            )
+        shield_faces = [f for f in shield_region.Faces() if f.Area() > 1e-4]
+        if shield_faces:
+            bulk_faces = [
+                f for f in bulk_comp.cut(cq.Compound.makeCompound(shield_faces)).Faces() if f.Area() > 1e-4
+            ]
+        else:
+            warnings.warn(
+                "tank_params['neutron_shield_thickness'] produced no shield geometry "
+                "(check neutron_shield_flibe_gap vs. available tank space).",
+                UserWarning,
+                stacklevel=3,
+            )
+        return shield_faces, bulk_faces
+
+    if inboard_ref is None:
         clearance = 1.0 if explicit_gap is None else explicit_gap
         r_limit = min(tb.xmin + shield_t, cb.xmin - clearance)
         if r_limit <= tb.xmin + 1e-3:
@@ -510,8 +708,8 @@ def _build_inboard_neutron_shield(
             bulk_faces = [f for f in bulk_comp.cut(cq.Compound.makeCompound(shield_faces)).Faces() if f.Area() > 1e-4]
         return shield_faces, bulk_faces
 
-    # Refine the flat inboard segment and taper thickness smoothly from full shield_t
-    # at the midplane down to sharp zero-thickness tips at the upper/lower edges.
+    inboard_chain = inboard_ref["inboard_chain"]
+    # Refine the flat inboard segment and clip to vertical_fraction around plasma midplane z = 0
     dense_chain = [inboard_chain[0]]
     for pt in inboard_chain[1:]:
         if math.hypot(pt[0] - dense_chain[-1][0], pt[1] - dense_chain[-1][1]) > 1e-6:
@@ -554,28 +752,54 @@ def _build_inboard_neutron_shield(
             return 0.0
         return min((vertex.Center() - start).Length for vertex in vertices)
 
-    right_pts = []
-    for idx in range(1, len(dense_chain) - 1):
-        p_prev, p_cur, p_next = dense_chain[idx - 1], dense_chain[idx], dense_chain[idx + 1]
-        tr = p_next[0] - p_prev[0]
-        tz = p_next[1] - p_prev[1]
-        norm = math.hypot(tr, tz)
-        if norm < 1e-9:
-            continue
-        # Moving from bottom peak to top peak, (tz, -tr) points inward into the tank.
-        nr, nz = tz / norm, -tr / norm
-        half_span = max(z_top - z_mid, 1e-6) if p_cur[1] >= z_mid else max(z_mid - z_bot, 1e-6)
-        u = min(1.0, abs(p_cur[1] - z_mid) / half_span)
-        t_local = shield_t * math.exp(-taper * u * u) * max(0.0, 1.0 - u * u)
-        # measure the thickness from the (possibly filleted) wall, otherwise a fillet
-        # deeper than the thin tapered shield cuts it into separate sliver solids
-        offset = _wall_inset(p_cur, nr, nz) + t_local
-        right_pts.append((p_cur[0] + offset * nr, p_cur[1] + offset * nz))
+    if is_uniform:
+        inset = _inset_closed_face(tank_inner_face, shield_t, join_type)
+        band = tank_inner_face if inset is None else tank_inner_face.cut(inset)
+        cut_depth = ray_length + 10.0
+        p0, p1 = dense_chain[0], dense_chain[1]
+        tr0, tz0 = p1[0] - p0[0], p1[1] - p0[1]
+        n0 = max(math.hypot(tr0, tz0), 1e-9)
+        nr0, nz0 = tz0 / n0, -tr0 / n0
+        q_lo = (p0[0] + cut_depth * nr0, p0[1] + cut_depth * nz0)
 
-    poly = [dense_chain[0], *right_pts, dense_chain[-1], *reversed(dense_chain[:-1])]
-    shield_raw = profile_face([(r, z, "straight") for r, z in [*poly, poly[0]]])
-    ov_cleared = outer_conformal_face if flibe_gap == 0.0 else _offset_closed_face(outer_conformal_face, flibe_gap, join_type)
-    shield_region = bulk_comp.intersect(shield_raw).cut(ov_cleared)
+        p_prev_e, p_e = dense_chain[-2], dense_chain[-1]
+        tre, tze = p_e[0] - p_prev_e[0], p_e[1] - p_prev_e[1]
+        ne = max(math.hypot(tre, tze), 1e-9)
+        nre, nze = tze / ne, -tre / ne
+        q_hi = (p_e[0] + cut_depth * nre, p_e[1] + cut_depth * nze)
+
+        x_left = tb.xmin - 10.0
+        inboard_clip = profile_face([
+            (x_left, q_lo[1], "straight"),
+            (q_lo[0], q_lo[1], "straight"),
+            (q_hi[0], q_hi[1], "straight"),
+            (x_left, q_hi[1], "straight"),
+            (x_left, q_lo[1], "straight"),
+        ])
+        shield_region = bulk_comp.intersect(band).intersect(inboard_clip).cut(ov_cleared)
+    else:
+        right_pts = []
+        for idx in range(1, len(dense_chain) - 1):
+            p_prev, p_cur, p_next = dense_chain[idx - 1], dense_chain[idx], dense_chain[idx + 1]
+            tr = p_next[0] - p_prev[0]
+            tz = p_next[1] - p_prev[1]
+            norm = math.hypot(tr, tz)
+            if norm < 1e-9:
+                continue
+            # Moving from bottom peak to top peak, (tz, -tr) points inward into the tank.
+            nr, nz = tz / norm, -tr / norm
+            half_span = max(z_top - z_mid, 1e-6) if p_cur[1] >= z_mid else max(z_mid - z_bot, 1e-6)
+            u = min(1.0, abs(p_cur[1] - z_mid) / half_span)
+            t_local = shield_t * math.exp(-taper * u * u) * max(0.0, 1.0 - u * u)
+            # measure the thickness from the (possibly filleted) wall, otherwise a fillet
+            # deeper than the thin tapered shield cuts it into separate sliver solids
+            offset = _wall_inset(p_cur, nr, nz) + t_local
+            right_pts.append((p_cur[0] + offset * nr, p_cur[1] + offset * nz))
+
+        poly = [dense_chain[0], *right_pts, dense_chain[-1], *reversed(dense_chain[:-1])]
+        shield_raw = profile_face([(r, z, "straight") for r, z in [*poly, poly[0]]])
+        shield_region = bulk_comp.intersect(shield_raw).cut(ov_cleared)
+
     shield_faces = [f for f in shield_region.Faces() if f.Area() > 1e-4]
     if shield_faces:
         bulk_faces = [
@@ -733,6 +957,16 @@ def arc_tokamak(
             - ``neutron_shield_vertical_fraction`` (0.0 < val <= 1.0): fraction
               of the upper/lower inboard tank half-height spanned by the neutron
               shield (default ``1.0``).
+            - ``neutron_shield_uniform`` (bool or ``None``): when ``True``,
+              builds a constant-thickness shield lining the tank wall rather than
+              tapering to zero at the ends. Defaults to ``True`` when
+              ``neutron_shield_poloidal_start`` / ``neutron_shield_poloidal_end``
+              are set without ``neutron_shield_taper``, and ``False`` otherwise.
+            - ``neutron_shield_poloidal_start``, ``neutron_shield_poloidal_end``
+              (float or ``None``): optional poloidal start and end angles in
+              degrees (measured anti-clockwise from outboard midplane around
+              ``(major_radius, 0)``, with ``0 < end - start <= 360``) restricting
+              the neutron shield to that poloidal arc around the tank.
             - ``tank_points`` (sequence of ``(R, Z)``): optional custom closed
               polygon overriding the parameterized stepped D-tank perimeter.
               The neutron shield is then a full height slab, and the stepped
@@ -845,6 +1079,7 @@ def arc_tokamak(
             inboard_ref=inboard_ref,
             join_type=join_type,
             params=params,
+            major_radius=major_radius,
         )
 
     if shield_faces:

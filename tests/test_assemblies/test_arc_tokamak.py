@@ -495,3 +495,235 @@ def test_arc_tokamak_keeps_centre_column_taller_than_tank():
     column = next(obj.moved(loc) for obj, name, loc, _ in reactor if name.endswith("cc"))
     assert column.BoundingBox().zmax == pytest.approx(655.0)
     assert column.BoundingBox().zmin == pytest.approx(-655.0)
+
+
+def _assert_zero_imprint_overlaps(reactor):
+    solid_count = sum(len(obj.moved(loc).Solids()) for obj, _, loc, _ in reactor)
+    shape, origins = imprint(reactor)
+    assert len(shape.Solids()) == solid_count
+    assert [orig for orig in origins.values() if len(orig) > 1] == []
+
+
+def test_arc_tokamak_neutron_shield_uniform_inboard():
+    reactor = paramak.arc_tokamak(
+        radial_build=_base_arc_radial_build(),
+        vertical_build=_base_arc_vertical_build(),
+        triangularity=0.6,
+        rotation_angle=90,
+        tank_params={
+            "inboard_thickness": 80.0,
+            "outboard_thickness": 100.0,
+            "top_thickness": 55.0,
+            "neutron_shield_thickness": 30.0,
+            "neutron_shield_uniform": True,
+        },
+    )
+
+    assert "neutron_shield" in reactor.names()
+    shield_2d = reactor._tokamak_build["part_2d"]["neutron_shield"][0]
+    assert shield_2d.isValid()
+
+    def _radial_width_at_z(z_val: float) -> float:
+        sl = shield_2d.intersect(
+            paramak.assemblies.cross_section.rectangle_face(0.0, 500.0, z_val - 0.5, z_val + 0.5)
+        )
+        bb = sl.BoundingBox()
+        return bb.xmax - bb.xmin
+
+    assert _radial_width_at_z(0.0) == pytest.approx(30.0, abs=0.5)
+    assert _radial_width_at_z(90.0) == pytest.approx(30.0, abs=0.5)
+    _assert_zero_imprint_overlaps(reactor)
+
+
+def test_arc_tokamak_neutron_shield_uniform_poloidal_inboard_and_outboard():
+    inboard_reactor = paramak.arc_tokamak(
+        radial_build=_base_arc_radial_build(),
+        vertical_build=_base_arc_vertical_build(),
+        triangularity=0.6,
+        rotation_angle=90,
+        tank_params={
+            "inboard_thickness": 80.0,
+            "outboard_thickness": 120.0,
+            "top_thickness": 70.0,
+            "neutron_shield_thickness": 25.0,
+            "neutron_shield_poloidal_start": 120.0,
+            "neutron_shield_poloidal_end": 240.0,
+        },
+    )
+    major_radius = inboard_reactor._tokamak_build["major_radius"]
+    inboard_shield_2d = inboard_reactor._tokamak_build["part_2d"]["neutron_shield"][0]
+    assert inboard_shield_2d.isValid()
+    assert inboard_shield_2d.BoundingBox().xmax < major_radius
+    _assert_zero_imprint_overlaps(inboard_reactor)
+
+    outboard_reactor = paramak.arc_tokamak(
+        radial_build=_base_arc_radial_build(),
+        vertical_build=_base_arc_vertical_build(),
+        triangularity=0.6,
+        rotation_angle=90,
+        tank_params={
+            "inboard_thickness": 80.0,
+            "outboard_thickness": 120.0,
+            "top_thickness": 70.0,
+            "neutron_shield_thickness": 25.0,
+            "neutron_shield_poloidal_start": -45.0,
+            "neutron_shield_poloidal_end": 45.0,
+        },
+    )
+    outboard_shield_2d = outboard_reactor._tokamak_build["part_2d"]["neutron_shield"][0]
+    assert outboard_shield_2d.isValid()
+    assert outboard_shield_2d.BoundingBox().xmin > major_radius
+    _assert_zero_imprint_overlaps(outboard_reactor)
+
+
+def test_arc_tokamak_neutron_shield_uniform_full_poloidal_filleted_and_step(tmp_path):
+    reactor = paramak.arc_tokamak(
+        radial_build=_base_arc_radial_build(),
+        vertical_build=_base_arc_vertical_build(),
+        triangularity=0.6,
+        rotation_angle=90,
+        tank_params={
+            "inboard_thickness": 80.0,
+            "outboard_thickness": 120.0,
+            "top_thickness": 70.0,
+            "corner_radius": 15.0,
+            "neutron_shield_thickness": 20.0,
+            "neutron_shield_poloidal_start": 0.0,
+            "neutron_shield_poloidal_end": 360.0,
+        },
+    )
+
+    shield_2d = reactor._tokamak_build["part_2d"]["neutron_shield"][0]
+    assert shield_2d.isValid()
+    assert len(shield_2d.Faces()) == 1
+    _assert_zero_imprint_overlaps(reactor)
+
+    step_path = tmp_path / "arc_full_uniform_shield.step"
+    reactor.export(str(step_path))
+    reimported = cq.importers.importStep(str(step_path))
+    shells = reimported.shells().vals()
+    assert shells and all(shell.Closed() for shell in shells)
+
+
+def test_arc_tokamak_neutron_shield_tapered_poloidal_and_custom_tank_points():
+    tapered_reactor = paramak.arc_tokamak(
+        radial_build=_base_arc_radial_build(),
+        vertical_build=_base_arc_vertical_build(),
+        triangularity=0.6,
+        rotation_angle=90,
+        tank_params={
+            "inboard_thickness": 80.0,
+            "outboard_thickness": 120.0,
+            "top_thickness": 70.0,
+            "neutron_shield_thickness": 40.0,
+            "neutron_shield_uniform": False,
+            "neutron_shield_taper": 2.0,
+            "neutron_shield_poloidal_start": 120.0,
+            "neutron_shield_poloidal_end": 240.0,
+        },
+    )
+    tapered_2d = tapered_reactor._tokamak_build["part_2d"]["neutron_shield"][0]
+    assert tapered_2d.isValid()
+    _assert_zero_imprint_overlaps(tapered_reactor)
+
+    mid_bb = tapered_2d.intersect(
+        paramak.assemblies.cross_section.rectangle_face(0.0, 500.0, -0.5, 0.5)
+    ).BoundingBox()
+    width_mid = mid_bb.xmax - mid_bb.xmin
+    assert width_mid == pytest.approx(40.0, abs=1.0)
+
+    hi_bb = tapered_2d.intersect(
+        paramak.assemblies.cross_section.rectangle_face(0.0, 500.0, 119.5, 120.5)
+    ).BoundingBox()
+    width_hi = hi_bb.xmax - hi_bb.xmin
+    assert 0.0 < width_hi < width_mid
+
+    custom_pts = [
+        (250.0, -320.0),
+        (780.0, -320.0),
+        (780.0, 320.0),
+        (250.0, 320.0),
+    ]
+    custom_reactor = paramak.arc_tokamak(
+        radial_build=_base_arc_radial_build(),
+        vertical_build=_base_arc_vertical_build(),
+        triangularity=0.6,
+        rotation_angle=90,
+        tank_params={
+            "tank_points": custom_pts,
+            "neutron_shield_thickness": 25.0,
+            "neutron_shield_poloidal_start": 120.0,
+            "neutron_shield_poloidal_end": 240.0,
+        },
+    )
+    assert custom_reactor._tokamak_build["part_2d"]["neutron_shield"][0].isValid()
+    _assert_zero_imprint_overlaps(custom_reactor)
+
+
+def test_arc_tokamak_neutron_shield_poloidal_validation():
+    common = dict(
+        radial_build=_base_arc_radial_build(),
+        vertical_build=_base_arc_vertical_build(),
+        triangularity=0.6,
+        rotation_angle=90,
+    )
+
+    with pytest.raises(ValueError, match="must both be provided together"):
+        paramak.arc_tokamak(
+            **common,
+            tank_params={
+                "neutron_shield_thickness": 20.0,
+                "neutron_shield_poloidal_start": 120.0,
+            },
+        )
+
+    with pytest.raises(ValueError, match="at most 360 degrees"):
+        paramak.arc_tokamak(
+            **common,
+            tank_params={
+                "neutron_shield_thickness": 20.0,
+                "neutron_shield_poloidal_start": 240.0,
+                "neutron_shield_poloidal_end": 120.0,
+            },
+        )
+
+    with pytest.raises(ValueError, match="at most 360 degrees"):
+        paramak.arc_tokamak(
+            **common,
+            tank_params={
+                "neutron_shield_thickness": 20.0,
+                "neutron_shield_poloidal_start": 0.0,
+                "neutron_shield_poloidal_end": 400.0,
+            },
+        )
+
+    with pytest.raises(ValueError, match="cannot be combined"):
+        paramak.arc_tokamak(
+            **common,
+            tank_params={
+                "neutron_shield_thickness": 20.0,
+                "neutron_shield_vertical_fraction": 0.8,
+                "neutron_shield_poloidal_start": 120.0,
+                "neutron_shield_poloidal_end": 240.0,
+            },
+        )
+
+    with pytest.raises(TypeError, match="must be a bool or None"):
+        paramak.arc_tokamak(
+            **common,
+            tank_params={
+                "neutron_shield_thickness": 20.0,
+                "neutron_shield_uniform": "yes",
+            },
+        )
+
+    with pytest.warns(UserWarning, match="ignored when neutron_shield_uniform=True"):
+        paramak.arc_tokamak(
+            **common,
+            tank_params={
+                "neutron_shield_thickness": 20.0,
+                "neutron_shield_uniform": True,
+                "neutron_shield_taper": 2.5,
+            },
+        )
+
