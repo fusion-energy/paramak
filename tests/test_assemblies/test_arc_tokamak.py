@@ -374,3 +374,25 @@ def test_arc_tokamak_validation():
             ],
             tank_params={"inboard_thickness": 70.0},
         )
+
+
+def test_arc_tokamak_fillets_on_straight_tank_vertices():
+    # bulge_depth=0 leaves collinear vertices on the outboard wall, which a fillet must skip
+    reactor = paramak.arc_tokamak(
+        _base_arc_radial_build(),
+        _base_arc_vertical_build(),
+        rotation_angle=90,
+        tank_params={"bulge_depth": 0.0, "corner_radius": 10.0},
+    )
+    assert "blanket" in reactor.names()
+
+    reactor = paramak.arc_tokamak(
+        _base_arc_radial_build(),
+        _base_arc_vertical_build(),
+        rotation_angle=90,
+        tank_params={
+            "tank_points": [(270, -320), (270, 0), (270, 320), (700, 320), (700, -320)],
+            "corner_radius": 10.0,
+        },
+    )
+    assert "blanket" in reactor.names()

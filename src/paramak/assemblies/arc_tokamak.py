@@ -241,7 +241,9 @@ def _rounded_closed_face(pts, corner_radius):
         if v1.Length < 1e-6 or v2.Length < 1e-6:
             continue
         u1, u2 = v1.normalized(), v2.normalized()
-        cos_a = max(-0.9999, min(0.9999, u1.dot(u2)))
+        # clamped only to the domain of acos, so straight (collinear) vertices reach the
+        # half_ang check below and are skipped rather than giving a zero length bisector
+        cos_a = max(-1.0, min(1.0, u1.dot(u2)))
         half_ang = 0.5 * math.acos(cos_a)
         tan_half = math.tan(half_ang)
         if tan_half < 1e-6 or half_ang > math.pi / 2 - 1e-4:
