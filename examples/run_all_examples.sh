@@ -15,6 +15,7 @@ python examples/tokamak_minimal.py
 python examples/tokamak_with_pf_magnets.py
 python examples/tokamak_with_pf_tf_magnets_divertor.py
 python examples/arc_tokamak_minimal.py
+python examples/arc_tokamak_uniform_neutron_shield.py
 python examples/arc_tokamak_from_plasma_minimal.py
 python examples/arc_tokamak_from_plasma_with_pf_tf_magnets.py
 python examples/arc_tokamak_with_pf_tf_magnets.py
