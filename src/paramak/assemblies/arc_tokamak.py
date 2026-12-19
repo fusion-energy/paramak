@@ -656,6 +656,35 @@ def _build_arc_tank_points(params, minor_radius, r_v_min, r_v_max, z_v_min, z_v_
     }
 
 
+def _remove_offset_loops(pts):
+    """Cuts the loops out of an open (R, Z) polyline that crosses itself, keeping the
+    crossing points, as an offset polyline does where it folds over at a convex corner."""
+
+    def _crossing(p1, p2, q1, q2):
+        d1r, d1z = p2[0] - p1[0], p2[1] - p1[1]
+        d2r, d2z = q2[0] - q1[0], q2[1] - q1[1]
+        denom = d1r * d2z - d1z * d2r
+        if abs(denom) < 1e-12:
+            return None
+        s = ((q1[0] - p1[0]) * d2z - (q1[1] - p1[1]) * d2r) / denom
+        u = ((q1[0] - p1[0]) * d1z - (q1[1] - p1[1]) * d1r) / denom
+        if 0.0 <= s <= 1.0 and 0.0 <= u <= 1.0:
+            return (p1[0] + s * d1r, p1[1] + s * d1z)
+        return None
+
+    out = list(pts)
+    idx = 0
+    while idx < len(out) - 3:
+        # the furthest later segment crossing this one closes the largest loop
+        for jdx in range(len(out) - 2, idx + 1, -1):
+            hit = _crossing(out[idx], out[idx + 1], out[jdx], out[jdx + 1])
+            if hit is not None:
+                out = [*out[: idx + 1], hit, *out[jdx + 1 :]]
+                break
+        idx += 1
+    return out
+
+
 def _clip_inboard_chain(chain, z_lo, z_hi):
     """Clips a Z-ascending (R, Z) chain to [z_lo, z_hi], interpolating exact endpoints."""
     clipped = []
@@ -982,7 +1011,9 @@ def _build_inboard_neutron_shield(
             right_pts.append((p_cur[0] + offset * nr, p_cur[1] + offset * nz))
 
         if min_t > 0.0:
-            poly = [*dense_chain, *reversed(right_pts)]
+            # the finely spaced offset points fold over each other at convex corners such
+            # as the inboard chamfers, which would make the shield face self-intersecting
+            poly = [*dense_chain, *reversed(_remove_offset_loops(right_pts))]
         else:
             poly = [dense_chain[0], *right_pts, dense_chain[-1], *reversed(dense_chain[:-1])]
         shield_raw = profile_face([(r, z, "straight") for r, z in [*poly, poly[0]]])

@@ -1195,3 +1195,25 @@ def test_arc_tokamak_outboard_chamfer_checks_bottom_roof_space():
                 "outboard_corner_chamfer": 265.0,
             },
         )
+
+
+def test_arc_tokamak_min_thickness_shield_over_inboard_chamfer_is_valid():
+    reactor = paramak.arc_tokamak(
+        radial_build=_base_arc_radial_build(),
+        vertical_build=_base_arc_vertical_build(),
+        triangularity=0.6,
+        rotation_angle=90,
+        tank_params={
+            "inboard_thickness": 80.0,
+            "outboard_thickness": 120.0,
+            "top_thickness": 140.0,
+            "inboard_corner_chamfer": (60.0, 30.0),
+            "neutron_shield_thickness": 50.0,
+            "neutron_shield_min_thickness": 30.0,
+            "neutron_shield_taper": 0.0,
+            "neutron_shield_flibe_gap": 10.0,
+        },
+    )
+    for obj, *_ in reactor:
+        assert obj.isValid()
+    _assert_zero_imprint_overlaps(reactor)
