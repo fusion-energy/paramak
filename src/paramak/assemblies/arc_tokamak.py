@@ -432,23 +432,28 @@ def _offset_or_inset_face(face, dist, join_type, outward=True):
     if not outward:
         candidates = (candidates[1], candidates[0])
 
-    result = None
+    result_faces = None
     for cand in candidates:
         area = sum(f.Area() for f in cand)
         if cand and ((outward and area > orig_area) or (not outward and area < orig_area - 1e-4)):
-            result = cand[0] if len(cand) == 1 else cand[0].fuse(*cand[1:]).clean()
+            result_faces = [cand[0]] if len(cand) == 1 else cand[0].fuse(*cand[1:]).clean().Faces()
             break
-    if result is None:
+    if result_faces is None:
         if outward:
             raise ValueError(f"Failed to offset ARC tank profile outward by {dist:g} cm.")
         return None
 
-    if any(edge.geomType() == "OFFSET" for edge in result.Edges()):
-        # Convert Geom_OffsetCurve edges to NURBS so revolved STEP exports keep closed shells
-        result = cq.Face(BRepBuilderAPI_NurbsConvert(result.wrapped, False).Shape())
-    if result.normalAt().y < 0:
-        result = cq.Face(result.wrapped.Reversed())
-    return result
+    # an inset of a tank with a narrow neck splits into several faces, so each one is
+    # fixed up on its own and they are returned together as a compound
+    fixed_faces = []
+    for result in result_faces:
+        if any(edge.geomType() == "OFFSET" for edge in result.Edges()):
+            # Convert Geom_OffsetCurve edges to NURBS so revolved STEP exports keep closed shells
+            result = cq.Face(BRepBuilderAPI_NurbsConvert(result.wrapped, False).Shape())
+        if result.normalAt().y < 0:
+            result = cq.Face(result.wrapped.Reversed())
+        fixed_faces.append(result)
+    return fixed_faces[0] if len(fixed_faces) == 1 else cq.Compound.makeCompound(fixed_faces)
 
 
 def _offset_closed_face(face, dist, join_type):
@@ -458,7 +463,27 @@ def _offset_closed_face(face, dist, join_type):
 
 def _inset_closed_face(face, dist, join_type):
     """Offsets a closed XZ Face inward (to strictly smaller area) by dist, or None if collapsed."""
-    return _offset_or_inset_face(face, dist, join_type, outward=False)
+    inset = _offset_or_inset_face(face, dist, join_type, outward=False)
+    if inset is None and join_type != GeomAbs_Arc:
+        # OCC can fail to inset with intersection joins where the inset splits apart,
+        # while arc joins (the exact inset) still work there
+        inset = _offset_or_inset_face(face, dist, GeomAbs_Arc, outward=False)
+    return inset
+
+
+def _wall_band(tank_inner_face, shield_t, join_type):
+    """Returns the band of the tank that is within shield_t of the tank wall."""
+    inset = _inset_closed_face(tank_inner_face, shield_t, join_type)
+    if inset is None:
+        # also reached if the inward offset fails, so say that the whole tank is used
+        warnings.warn(
+            f"tank_params['neutron_shield_thickness'] ({shield_t:g} cm) could not be inset from the tank "
+            "wall, so the neutron shield fills the whole tank inside its bounds.",
+            UserWarning,
+            stacklevel=4,
+        )
+        return tank_inner_face
+    return tank_inner_face.cut(inset)
 
 
 def _build_arc_tank_points(params, minor_radius, r_v_min, r_v_max, z_v_min, z_v_max, outer_vessel_face):
@@ -849,8 +874,7 @@ def _build_inboard_neutron_shield(
     if p_start is not None:
         wedge = _poloidal_wedge_face(major_radius, p_start, p_end, tb)
         if is_uniform:
-            inset = _inset_closed_face(tank_inner_face, shield_t, join_type)
-            band = tank_inner_face if inset is None else tank_inner_face.cut(inset)
+            band = _wall_band(tank_inner_face, shield_t, join_type)
             shield_region = bulk_comp.intersect(band).intersect(wedge).cut(ov_cleared)
         else:
             shield_raw = _tapered_poloidal_shield_face(
@@ -949,8 +973,7 @@ def _build_inboard_neutron_shield(
         return min((vertex.Center() - start).Length for vertex in vertices)
 
     if is_uniform:
-        inset = _inset_closed_face(tank_inner_face, shield_t, join_type)
-        band = tank_inner_face if inset is None else tank_inner_face.cut(inset)
+        band = _wall_band(tank_inner_face, shield_t, join_type)
         # Keep only the part of the wall band along the inboard chain: the clip runs
         # from each chain end along its inward normal and follows the chain at a depth
         # just past the band, so it neither stops short of the D-shoulders nor reaches

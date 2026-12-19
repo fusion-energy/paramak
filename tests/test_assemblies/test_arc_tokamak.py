@@ -1,4 +1,5 @@
 import math
+import warnings
 from collections import defaultdict
 
 import cadquery as cq
@@ -1217,3 +1218,40 @@ def test_arc_tokamak_min_thickness_shield_over_inboard_chamfer_is_valid():
     for obj, *_ in reactor:
         assert obj.isValid()
     _assert_zero_imprint_overlaps(reactor)
+
+
+def test_arc_tokamak_uniform_shield_on_tank_with_narrow_neck():
+    # the 20 cm high neck closes up when the tank is inset by the shield thickness
+    tank_points = [
+        (250.0, -320.0),
+        (760.0, -320.0),
+        (760.0, -10.0),
+        (800.0, -10.0),
+        (800.0, -200.0),
+        (950.0, -200.0),
+        (950.0, 200.0),
+        (800.0, 200.0),
+        (800.0, 10.0),
+        (760.0, 10.0),
+        (760.0, 320.0),
+        (250.0, 320.0),
+    ]
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        reactor = paramak.arc_tokamak(
+            radial_build=_base_arc_radial_build(),
+            vertical_build=_base_arc_vertical_build(),
+            triangularity=0.6,
+            rotation_angle=90,
+            tank_params={
+                "tank_points": tank_points,
+                "neutron_shield_thickness": 15.0,
+                "neutron_shield_poloidal_start": -60.0,
+                "neutron_shield_poloidal_end": 60.0,
+            },
+        )
+    shield_area = sum(face.Area() for face in reactor._tokamak_build["part_2d"]["neutron_shield"])
+    # a 15 cm lining of the outboard sector, not the whole sector of the tank
+    assert shield_area < 40000.0
+    for obj, *_ in reactor:
+        assert obj.isValid()
