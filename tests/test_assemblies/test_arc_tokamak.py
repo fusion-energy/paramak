@@ -1,3 +1,4 @@
+import math
 from collections import defaultdict
 
 import cadquery as cq
@@ -1143,3 +1144,35 @@ def test_arc_tokamak_uniform_inboard_shield_lines_whole_inboard_chain():
     clipped_bb = clipped._tokamak_build["part_2d"]["neutron_shield"][0].BoundingBox()
     assert clipped_bb.xmax < clipped._tokamak_build["major_radius"]
     assert clipped_bb.zmax == pytest.approx(200.0, abs=1.0)
+
+
+def test_arc_tokamak_tapered_poloidal_shield_over_convex_corners_is_valid():
+    reactor = paramak.arc_tokamak(
+        radial_build=_base_arc_radial_build(),
+        vertical_build=_base_arc_vertical_build(),
+        triangularity=0.6,
+        rotation_angle=90,
+        tank_params={
+            "inboard_thickness": 80.0,
+            "outboard_thickness": 120.0,
+            "top_thickness": 140.0,
+            "neutron_shield_thickness": 40.0,
+            "neutron_shield_taper": 0.5,
+            "neutron_shield_min_thickness": 5.0,
+            "neutron_shield_poloidal_start": 30.0,
+            "neutron_shield_poloidal_end": 150.0,
+        },
+    )
+    for obj, *_ in reactor:
+        assert obj.isValid()
+    _assert_zero_imprint_overlaps(reactor)
+
+    shield_2d = reactor._tokamak_build["part_2d"]["neutron_shield"][0]
+    major_radius = reactor._tokamak_build["major_radius"]
+    angles = [
+        math.degrees(math.atan2(vertex.Center().z, vertex.Center().x - major_radius))
+        for vertex in shield_2d.Vertices()
+    ]
+    # with a minimum thickness the shield reaches both poloidal bounds
+    assert min(angles) == pytest.approx(30.0, abs=0.01)
+    assert max(angles) == pytest.approx(150.0, abs=0.01)

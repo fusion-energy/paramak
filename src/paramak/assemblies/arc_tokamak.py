@@ -698,10 +698,12 @@ def _poloidal_wedge_face(major_radius, theta_a, theta_b, tb):
 def _tapered_poloidal_shield_face(tank_inner_face, major_radius, theta_a, theta_b, shield_t, taper, min_t=0.0):
     """Builds a tapered 2D shield profile along tank_inner_face over [theta_a, theta_b]."""
     span = theta_b - theta_a
+    full_turn = span >= 360.0 - 1e-6
     theta_mid = 0.5 * (theta_a + theta_b)
     tb = tank_inner_face.BoundingBox()
     ray_rad = max(tb.xmax - major_radius, major_radius - tb.xmin, abs(tb.zmax), abs(tb.zmin)) * 2.0 + 50.0
     wire = tank_inner_face.outerWire()
+    centre = cq.Vector(major_radius, 0, 0)
 
     def _unwrap(deg):
         return theta_mid + ((deg - theta_mid + 180.0) % 360.0 - 180.0)
@@ -709,13 +711,21 @@ def _tapered_poloidal_shield_face(tank_inner_face, major_radius, theta_a, theta_
     def _ray_hits(angle_deg):
         rad = math.radians(angle_deg)
         ray = cq.Edge.makeLine(
-            cq.Vector(major_radius, 0, 0),
+            centre,
             cq.Vector(major_radius + ray_rad * math.cos(rad), 0, ray_rad * math.sin(rad)),
         )
-        return [(angle_deg, v.Center().x, v.Center().z) for v in wire.intersect(ray).Vertices()]
+        # the common part of the face and the ray is the segment inside the tank, so its
+        # nearest vertex away from the centre is where the ray meets the wall (a Wire and
+        # an Edge that only cross have no common part, so the wire can not be used here)
+        dists = [(v.Center() - centre).Length for v in tank_inner_face.intersect(ray).Vertices()]
+        dists = [dist for dist in dists if dist > 1e-6]
+        if not dists:
+            return []
+        dist = min(dists)
+        return [(angle_deg, major_radius + dist * math.cos(rad), dist * math.sin(rad))]
 
     samples = []
-    if span < 360.0 - 1e-6:
+    if not full_turn:
         samples.extend(_ray_hits(theta_a))
         samples.extend(_ray_hits(theta_b))
     for edge in wire.Edges():
@@ -736,8 +746,15 @@ def _tapered_poloidal_shield_face(tank_inner_face, major_radius, theta_a, theta_
     if len(chain) < 3:
         return None
 
+    # Every profile point is placed on the ray from the centre through its wall sample, so
+    # both the inner edge and the outer edge stay in angle order and the profile can not
+    # fold over itself at convex tank corners (offsetting along the wall normals does).
+    # The outer edge sits a little outside the wall so the later intersection with the
+    # blanket puts the shield exactly on the (possibly filleted) wall.
+    outer_margin = 10.0
     half_span = max(0.5 * span, 1e-6)
-    right_pts = []
+    outer_pts = []
+    inner_pts = []
     for idx in range(len(chain)):
         p_prev = chain[max(0, idx - 1)]
         p_cur = chain[idx]
@@ -745,18 +762,30 @@ def _tapered_poloidal_shield_face(tank_inner_face, major_radius, theta_a, theta_
         tr = p_next[1] - p_prev[1]
         tz = p_next[2] - p_prev[2]
         norm = math.hypot(tr, tz)
-        if norm < 1e-9:
+        dr, dz = p_cur[1] - major_radius, p_cur[2]
+        dist = math.hypot(dr, dz)
+        if norm < 1e-9 or dist < 1e-9:
             continue
-        nr, nz = -tz / norm, tr / norm
-        if nr * (major_radius - p_cur[1]) + nz * (-p_cur[2]) < 0:
-            nr, nz = -nr, -nz
+        ur, uz = dr / dist, dz / dist
+        # dividing by the angle between the ray and the wall normal keeps the thickness
+        # measured normal to the wall at t_local
+        cos_inc = abs(-tz * ur + tr * uz) / norm
         u = min(1.0, abs(p_cur[0] - theta_mid) / half_span)
         t_local = max(min_t, shield_t * math.exp(-taper * u * u) * max(0.0, 1.0 - u * u))
-        right_pts.append((p_cur[1] + t_local * nr, p_cur[2] + t_local * nz))
+        depth = min(t_local / max(cos_inc, 0.25), 0.9 * dist)
+        outer_pts.append((p_cur[1] + outer_margin * ur, p_cur[2] + outer_margin * uz))
+        inner_pts.append((p_cur[1] - depth * ur, p_cur[2] - depth * uz))
 
-    wall_ring = [(r_val, z_val) for _, r_val, z_val in chain]
-    poly = wall_ring + list(reversed(right_pts))
-    return profile_face([(r_val, z_val, "straight") for r_val, z_val in [*poly, poly[0]]])
+    if len(outer_pts) < 3:
+        return None
+
+    def _closed_face(pts):
+        return profile_face([(r_val, z_val, "straight") for r_val, z_val in [*pts, pts[0]]])
+
+    if full_turn and min_t > 0.0:
+        # a closed ring, otherwise the open profile leaves a gap where its two ends meet
+        return _closed_face(outer_pts).cut(_closed_face(inner_pts))
+    return _closed_face(outer_pts + list(reversed(inner_pts)))
 
 
 def _build_inboard_neutron_shield(
