@@ -892,27 +892,29 @@ def _build_inboard_neutron_shield(
     if is_uniform:
         inset = _inset_closed_face(tank_inner_face, shield_t, join_type)
         band = tank_inner_face if inset is None else tank_inner_face.cut(inset)
-        cut_depth = ray_length + 10.0
-        p0, p1 = dense_chain[0], dense_chain[1]
-        tr0, tz0 = p1[0] - p0[0], p1[1] - p0[1]
-        n0 = max(math.hypot(tr0, tz0), 1e-9)
-        nr0, nz0 = tz0 / n0, -tr0 / n0
-        q_lo = (p0[0] + cut_depth * nr0, p0[1] + cut_depth * nz0)
-
-        p_prev_e, p_e = dense_chain[-2], dense_chain[-1]
-        tre, tze = p_e[0] - p_prev_e[0], p_e[1] - p_prev_e[1]
-        ne = max(math.hypot(tre, tze), 1e-9)
-        nre, nze = tze / ne, -tre / ne
-        q_hi = (p_e[0] + cut_depth * nre, p_e[1] + cut_depth * nze)
+        # Keep only the part of the wall band along the inboard chain: the clip runs
+        # from each chain end along its inward normal and follows the chain at a depth
+        # just past the band, so it neither stops short of the D-shoulders nor reaches
+        # the outboard wall.
+        cut_depth = 1.5 * shield_t + 10.0
+        offset_pts = []
+        for idx in range(len(dense_chain)):
+            p_prev = dense_chain[max(0, idx - 1)]
+            p_cur = dense_chain[idx]
+            p_next = dense_chain[min(len(dense_chain) - 1, idx + 1)]
+            tr = p_next[0] - p_prev[0]
+            tz = p_next[1] - p_prev[1]
+            norm = math.hypot(tr, tz)
+            if norm < 1e-9:
+                continue
+            # Moving from bottom peak to top peak, (tz, -tr) points inward into the tank.
+            nr, nz = tz / norm, -tr / norm
+            offset_pts.append((p_cur[0] + cut_depth * nr, p_cur[1] + cut_depth * nz))
 
         x_left = tb.xmin - 10.0
-        inboard_clip = profile_face([
-            (x_left, q_lo[1], "straight"),
-            (q_lo[0], q_lo[1], "straight"),
-            (q_hi[0], q_hi[1], "straight"),
-            (x_left, q_hi[1], "straight"),
-            (x_left, q_lo[1], "straight"),
-        ])
+        p0, p_e = dense_chain[0], dense_chain[-1]
+        clip_pts = [(x_left, p0[1]), p0, *offset_pts, p_e, (x_left, p_e[1])]
+        inboard_clip = profile_face([(r, z, "straight") for r, z in [*clip_pts, clip_pts[0]]])
         shield_region = bulk_comp.intersect(band).intersect(inboard_clip).cut(ov_cleared)
     else:
         min_t = params["neutron_shield_min_thickness"]

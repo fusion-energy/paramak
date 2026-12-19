@@ -1104,3 +1104,42 @@ def test_arc_tokamak_inboard_corner_chamfer_validation():
         )
 
 
+def test_arc_tokamak_uniform_inboard_shield_lines_whole_inboard_chain():
+    tank_params = {
+        "inboard_thickness": 80.0,
+        "outboard_thickness": 120.0,
+        "top_thickness": 140.0,
+        "neutron_shield_thickness": 30.0,
+    }
+    tapered = paramak.arc_tokamak(
+        radial_build=_base_arc_radial_build(),
+        vertical_build=_base_arc_vertical_build(),
+        triangularity=0.6,
+        rotation_angle=90,
+        tank_params=tank_params,
+    )
+    uniform = paramak.arc_tokamak(
+        radial_build=_base_arc_radial_build(),
+        vertical_build=_base_arc_vertical_build(),
+        triangularity=0.6,
+        rotation_angle=90,
+        tank_params={**tank_params, "neutron_shield_uniform": True},
+    )
+    tapered_bb = tapered._tokamak_build["part_2d"]["neutron_shield"][0].BoundingBox()
+    uniform_bb = uniform._tokamak_build["part_2d"]["neutron_shield"][0].BoundingBox()
+    # the uniform shield follows the same inboard wall and D-shoulders as the tapered one
+    assert uniform_bb.zmin == pytest.approx(tapered_bb.zmin, abs=1.0)
+    assert uniform_bb.zmax == pytest.approx(tapered_bb.zmax, abs=1.0)
+
+    clipped = paramak.arc_tokamak(
+        radial_build=_base_arc_radial_build(),
+        vertical_build=_base_arc_vertical_build(),
+        triangularity=0.6,
+        rotation_angle=90,
+        tank_params={**tank_params, "neutron_shield_uniform": True, "neutron_shield_vertical_fraction": 0.5},
+    )
+    # a single inboard part, nothing lining the outboard wall
+    assert [name for name in clipped.names() if name.startswith("neutron_shield")] == ["neutron_shield"]
+    clipped_bb = clipped._tokamak_build["part_2d"]["neutron_shield"][0].BoundingBox()
+    assert clipped_bb.xmax < clipped._tokamak_build["major_radius"]
+    assert clipped_bb.zmax == pytest.approx(200.0, abs=1.0)
