@@ -731,7 +731,7 @@ def test_arc_tokamak_neutron_shield_poloidal_validation():
 
 
 def test_arc_tokamak_outboard_corner_chamfer_stepped_and_unbulged(tmp_path):
-    stepped_reactor = paramak.arc_tokamak(
+    baseline = paramak.arc_tokamak(
         radial_build=_base_arc_radial_build(),
         vertical_build=_base_arc_vertical_build(),
         triangularity=0.6,
@@ -742,7 +742,52 @@ def test_arc_tokamak_outboard_corner_chamfer_stepped_and_unbulged(tmp_path):
             "top_thickness": 140.0,
             "bulge_depth": 180.0,
             "shelf_height_fraction": 0.55,
-            "outboard_corner_chamfer": 110.0,
+        },
+    )
+    baseline_2d = baseline._tokamak_build["part_2d"]["blanket"][0]
+    baseline_bb = baseline_2d.BoundingBox()
+    baseline_z_mid = baseline_2d.intersect(
+        paramak.assemblies.cross_section.rectangle_face(
+            baseline_bb.xmax - 1.0, baseline_bb.xmax + 1.0, -baseline_bb.zmax, baseline_bb.zmax
+        )
+    ).BoundingBox().zmax
+
+    tiny_chamfer = paramak.arc_tokamak(
+        radial_build=_base_arc_radial_build(),
+        vertical_build=_base_arc_vertical_build(),
+        triangularity=0.6,
+        rotation_angle=90,
+        tank_params={
+            "inboard_thickness": 80.0,
+            "outboard_thickness": 120.0,
+            "top_thickness": 140.0,
+            "bulge_depth": 180.0,
+            "shelf_height_fraction": 0.55,
+            "outboard_corner_chamfer": 1.0,
+        },
+    )
+    tiny_2d = tiny_chamfer._tokamak_build["part_2d"]["blanket"][0]
+    assert tiny_2d.Area() < baseline_2d.Area()
+    tiny_z_mid = tiny_2d.intersect(
+        paramak.assemblies.cross_section.rectangle_face(
+            baseline_bb.xmax - 0.5, baseline_bb.xmax + 0.5, -baseline_bb.zmax, baseline_bb.zmax
+        )
+    ).BoundingBox().zmax
+    assert tiny_z_mid == pytest.approx(baseline_z_mid - 1.0, abs=0.5)
+
+    stepped_reactor = paramak.arc_tokamak(
+        radial_build=_base_arc_radial_build(),
+        vertical_build=_base_arc_vertical_build(),
+        triangularity=0.6,
+        rotation_angle=90,
+        tank_params={
+            "inboard_thickness": 80.0,
+            "outboard_thickness": 120.0,
+            "top_thickness": 140.0,
+            "bulge_depth": 180.0,
+            "bulge_height_fraction": 0.35,
+            "shelf_height_fraction": 0.55,
+            "outboard_corner_chamfer": 60.0,
         },
     )
     blanket_2d = stepped_reactor._tokamak_build["part_2d"]["blanket"][0]
@@ -755,9 +800,9 @@ def test_arc_tokamak_outboard_corner_chamfer_stepped_and_unbulged(tmp_path):
     shelf_bb = blanket_2d.intersect(
         paramak.assemblies.cross_section.rectangle_face(0.0, 900.0, 0.70 * bb.zmax, 0.70 * bb.zmax + 1.0)
     ).BoundingBox()
-    # Near the top of the chamfered bulge (just below shelf_z_top) it starts tapering inward from midplane xmax
+    # Near the top of the chamfered bulge (just below bulge_z_top = 0.35 * zmax) it tapers inward
     chamfer_bb = blanket_2d.intersect(
-        paramak.assemblies.cross_section.rectangle_face(0.0, 900.0, 0.45 * bb.zmax, 0.45 * bb.zmax + 1.0)
+        paramak.assemblies.cross_section.rectangle_face(0.0, 900.0, 0.30 * bb.zmax, 0.30 * bb.zmax + 1.0)
     ).BoundingBox()
     assert mid_bb.xmax == pytest.approx(bb.xmax, abs=1e-3)
     assert shelf_bb.xmax < bb.xmax - 150.0
@@ -794,8 +839,9 @@ def test_arc_tokamak_outboard_corner_chamfer_stepped_and_unbulged(tmp_path):
             "outboard_thickness": 120.0,
             "top_thickness": 140.0,
             "bulge_depth": 180.0,
+            "bulge_height_fraction": 0.35,
             "shelf_height_fraction": 0.55,
-            "outboard_corner_chamfer": (110.0, 60.0),
+            "outboard_corner_chamfer": (60.0, 60.0),
         },
     )
     angled_2d = angled_stepped._tokamak_build["part_2d"]["blanket"][0]
@@ -811,7 +857,7 @@ def test_arc_tokamak_outboard_corner_chamfer_stepped_and_unbulged(tmp_path):
         )
     ).BoundingBox().zmax
     # Steeper 60-degree angle drops further down the vertical outboard wall than 45 degrees
-    assert angled_z_mid < sym_z_mid - 40.0
+    assert angled_z_mid < sym_z_mid - 30.0
     _assert_zero_imprint_overlaps(angled_stepped)
 
     step_path = tmp_path / "arc_chamfered_outboard.step"
@@ -1038,9 +1084,10 @@ def test_arc_tokamak_inboard_corner_chamfer_and_shield(tmp_path):
             "outboard_thickness": 120.0,
             "top_thickness": 140.0,
             "bulge_depth": 180.0,
+            "bulge_height_fraction": 0.35,
             "shelf_height_fraction": 0.55,
             "inboard_corner_chamfer": (140.0, 55.0),
-            "outboard_corner_chamfer": (110.0, 50.0),
+            "outboard_corner_chamfer": (65.0, 50.0),
             "corner_radius": 8.0,
             "neutron_shield_thickness": 50.0,
             "neutron_shield_min_thickness": 12.0,

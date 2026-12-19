@@ -603,20 +603,21 @@ def _build_arc_tank_points(params, minor_radius, r_v_min, r_v_max, z_v_min, z_v_
 
     pts = list(upper_shoulder)
     if chamfer is not None and r_out - r_shelf > 1.0:
-        # Clip the 2 protruding outboard corners of the midplane bulge while keeping PF shelves
+        # Clip the 2 protruding outboard corners of the baseline midplane bulge at bulge_z_top / bulge_z_bot
         r_chamfer, angle_deg = chamfer
-        overhang = r_out - r_shelf
-        if r_chamfer > overhang + 1e-6:
+        r_bulge_knee = 0.5 * (r_shelf + r_out)
+        flat_len = r_out - r_bulge_knee
+        if r_chamfer > flat_len + 1e-6:
             warnings.warn(
                 f"tank_params['outboard_corner_chamfer'] ({r_chamfer:g} cm) radial setback was clamped to "
-                f"{overhang:g} cm to fit the outboard bulge overhang.",
+                f"{flat_len:g} cm to fit the flat outboard bulge top.",
                 UserWarning,
                 stacklevel=3,
             )
-            r_chamfer = overhang
+            r_chamfer = flat_len
         z_chamfer = r_chamfer * math.tan(math.radians(angle_deg))
-        z_out_top = shelf_z_top - z_chamfer
-        z_out_bot = shelf_z_bot + z_chamfer
+        z_out_top = bulge_z_top - z_chamfer
+        z_out_bot = bulge_z_bot + z_chamfer
         if z_out_top < z_out_bot - 1e-6:
             raise ValueError(
                 "tank_params['outboard_corner_chamfer'] vertical drop exceeds half the outboard bulge height."
@@ -625,10 +626,12 @@ def _build_arc_tank_points(params, minor_radius, r_v_min, r_v_max, z_v_min, z_v_
         pts.extend([
             (r_shelf, z_shelf_corner_top),
             (r_shelf, shelf_z_top),
-            (r_chamfer_start, shelf_z_top),
+            (r_bulge_knee, bulge_z_top),
+            (r_chamfer_start, bulge_z_top),
             (r_out, z_out_top),
             (r_out, z_out_bot),
-            (r_chamfer_start, shelf_z_bot),
+            (r_chamfer_start, bulge_z_bot),
+            (r_bulge_knee, bulge_z_bot),
             (r_shelf, shelf_z_bot),
             (r_shelf, z_shelf_corner_bot),
         ])
@@ -1195,12 +1198,13 @@ def arc_tokamak(
               ``distance * tan(angle_deg)``).
             - ``outboard_corner_chamfer`` (float >= 0 or ``(distance, angle_deg)``):
               optional diagonal chamfer (cm, default ``0.0``) clipping the two
-              protruding outboard corners of the midplane bulge while preserving
-              upper/lower PF coil shelves (or clipping the upper/lower outboard
-              tank corners when ``bulge_depth == 0``). Passing a scalar defaults
-              ``angle_deg`` to ``45.0`` degrees; passing ``(distance, angle_deg)``
-              with ``0 < angle_deg < 90`` sets the slope angle measured from the
-              horizontal ledge (vertical drop ``distance * tan(angle_deg)``).
+              protruding outboard corners of the midplane bulge (at
+              ``bulge_height_fraction``) while preserving upper/lower PF coil
+              shelves (or clipping the upper/lower outboard tank corners when
+              ``bulge_depth == 0``). Passing a scalar defaults ``angle_deg`` to
+              ``45.0`` degrees; passing ``(distance, angle_deg)`` with
+              ``0 < angle_deg < 90`` sets the slope angle measured from the
+              horizontal bulge top (vertical drop ``distance * tan(angle_deg)``).
             - ``corner_radius`` (float >= 0): fillet radius on tank corners (cm).
             - ``neutron_shield_thickness`` (float >= 0): midplane radial
               thickness (cm) of the tapered inboard neutron shield (default ``0.0``).

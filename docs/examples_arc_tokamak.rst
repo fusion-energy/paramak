@@ -322,8 +322,9 @@ ARC Tokamak with chamfered outboard tank corners
             "outboard_thickness": 120.0,
             "top_thickness": 140.0,
             "bulge_depth": 180.0,
+            "bulge_height_fraction": 0.54,
             "shelf_height_fraction": 0.55,
-            "outboard_corner_chamfer": (110.0, 45.0),
+            "outboard_corner_chamfer": (85.0, 45.0),
             "corner_radius": 8.0,
             "neutron_shield_thickness": 40.0,
             "neutron_shield_flibe_gap": 10.0,
@@ -377,9 +378,10 @@ ARC Tokamak with inboard and outboard tank chamfers
             "outboard_thickness": 120.0,
             "top_thickness": 140.0,
             "bulge_depth": 180.0,
+            "bulge_height_fraction": 0.54,
             "shelf_height_fraction": 0.55,
             "inboard_corner_chamfer": (140.0, 55.0),
-            "outboard_corner_chamfer": (110.0, 50.0),
+            "outboard_corner_chamfer": (85.0, 50.0),
             "corner_radius": 8.0,
             "neutron_shield_thickness": 50.0,
             "neutron_shield_min_thickness": 12.0,
@@ -407,7 +409,7 @@ All keys inside ``tank_params`` are optional:
 - ``shelf_height_fraction`` (``bulge_height_fraction``–0.90): half-height fraction where the sloped transition meets the recessed upper/lower PF shelf wall (default ``0.38``).
 - ``top_slope_fraction`` (0.0–1.0): downward slope drop at the outer upper/lower shelf corners relative to the D-shoulder vertical span (default ``0.02``).
 - ``inboard_corner_chamfer`` (cm >= 0 or ``(distance, angle_deg)``): optional diagonal chamfer (default ``0.0``) clipping the upper and lower inboard tank corners with straight diagonal edges instead of curved D-shoulders. A scalar defaults ``angle_deg`` to ``45.0°``; a tuple ``(distance, angle_deg)`` with ``0 < angle_deg < 90`` sets the slope angle measured from the horizontal top/bottom roof (vertical drop ``distance * tan(angle_deg)``).
-- ``outboard_corner_chamfer`` (cm >= 0 or ``(distance, angle_deg)``): optional diagonal chamfer (default ``0.0``) clipping the two protruding outboard corners of the midplane bulge while keeping upper/lower PF coil shelves intact (or clipping the upper/lower outboard tank corners when ``bulge_depth=0``). A scalar defaults ``angle_deg`` to ``45.0°``; a tuple ``(distance, angle_deg)`` with ``0 < angle_deg < 90`` sets the slope angle measured from the horizontal ledge (vertical drop ``distance * tan(angle_deg)``).
+- ``outboard_corner_chamfer`` (cm >= 0 or ``(distance, angle_deg)``): optional diagonal chamfer (default ``0.0``) clipping the two protruding outboard corners of the midplane bulge (at ``bulge_height_fraction``) while keeping upper/lower PF coil shelves intact (or clipping the upper/lower outboard tank corners when ``bulge_depth=0``). A scalar defaults ``angle_deg`` to ``45.0°``; a tuple ``(distance, angle_deg)`` with ``0 < angle_deg < 90`` sets the slope angle measured from the horizontal bulge top (vertical drop ``distance * tan(angle_deg)``).
 - ``corner_radius`` (cm >= 0): optional fillet radius applied to tank vertices and propagated through outer ``tank_layers`` (default ``0.0``).
 - ``neutron_shield_thickness`` (cm >= 0): thickness of the neutron shield (default ``0.0``, disabled). By default on the inboard stepped D-tank, thickness peaks at the midplane and tapers smoothly toward zero (or ``neutron_shield_min_thickness``) at the upper and lower edges while keeping a FLiBe clearance around ``outer_vessel``. Set ``neutron_shield_uniform=True`` or supply ``neutron_shield_poloidal_start`` / ``neutron_shield_poloidal_end`` for a uniform-thickness wall-lining or poloidally bounded shield.
 - ``neutron_shield_min_thickness`` (cm >= 0): optional minimum thickness floor (default ``0.0``) for tapered neutron shields (``0 <= val <= neutron_shield_thickness``). Once the tapered profile reaches this thickness, it stays constant to the shield ends. Not allowed when ``neutron_shield_uniform=True``.

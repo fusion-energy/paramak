@@ -1,7 +1,7 @@
 import paramak
 
 # ARC-type reactor using a scalar outboard_corner_chamfer (symmetric 45-degree
-# diagonal clip of 160 cm on both upper and lower outboard tank corners).
+# diagonal clip of 85 cm on both outer corners of the midplane bulge).
 my_reactor = paramak.arc_tokamak(
     radial_build=[
         (paramak.LayerType.GAP, 85),
@@ -41,8 +41,9 @@ my_reactor = paramak.arc_tokamak(
         "outboard_thickness": 120.0,
         "top_thickness": 140.0,
         "bulge_depth": 180.0,
+        "bulge_height_fraction": 0.54,
         "shelf_height_fraction": 0.55,
-        "outboard_corner_chamfer": 110.0,
+        "outboard_corner_chamfer": 85.0,
         "corner_radius": 8.0,
     },
     tank_layers=[
