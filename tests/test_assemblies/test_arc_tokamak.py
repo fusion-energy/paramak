@@ -1176,3 +1176,22 @@ def test_arc_tokamak_tapered_poloidal_shield_over_convex_corners_is_valid():
     # with a minimum thickness the shield reaches both poloidal bounds
     assert min(angles) == pytest.approx(30.0, abs=0.01)
     assert max(angles) == pytest.approx(150.0, abs=0.01)
+
+
+def test_arc_tokamak_outboard_chamfer_checks_bottom_roof_space():
+    vertical_build = _base_arc_vertical_build()
+    vertical_build[-1] = (L.SOLID, 60)  # thicker top layers, so the bottom D-shoulder ends further out
+    with pytest.raises(ValueError, match="leaves no radial space"):
+        paramak.arc_tokamak(
+            radial_build=_base_arc_radial_build(),
+            vertical_build=vertical_build,
+            triangularity=0.6,
+            rotation_angle=90,
+            tank_params={
+                "inboard_thickness": 80.0,
+                "outboard_thickness": 120.0,
+                "top_thickness": 140.0,
+                "bulge_depth": 0.0,
+                "outboard_corner_chamfer": 265.0,
+            },
+        )

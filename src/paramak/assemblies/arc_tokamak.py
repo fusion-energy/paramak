@@ -612,7 +612,8 @@ def _build_arc_tank_points(params, minor_radius, r_v_min, r_v_max, z_v_min, z_v_
         r_chamfer, angle_deg = chamfer
         z_chamfer = r_chamfer * math.tan(math.radians(angle_deg))
         r_roof_outer = r_out - r_chamfer
-        if r_roof_outer <= r_peak_top + 1e-3:
+        # both roofs need room, the bottom D-shoulder can end further out than the top one
+        if r_roof_outer <= max(r_peak_top, r_peak_bot) + 1e-3:
             raise ValueError("tank_params['outboard_corner_chamfer'] leaves no radial space for the top/bottom tank roof.")
         z_out_top = z_shelf_corner_top - z_chamfer
         z_out_bot = z_shelf_corner_bot + z_chamfer
