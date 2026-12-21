@@ -25,7 +25,8 @@ from OCP.gp import gp_Ax1, gp_Dir, gp_Pnt
 from OCP.ShapeUpgrade import ShapeUpgrade_ShapeDivideClosedEdges
 from OCP.TopoDS import TopoDS_Compound, TopoDS_Iterator
 
-from ..utils import create_wire_workplane_from_points, validate_number, validate_positive
+from ..utils import create_wire_workplane_from_points
+from .poloidal import bounding_boxes_overlap
 
 
 def profile_face(points) -> cq.Face:
@@ -46,44 +47,95 @@ def rectangle_face(r_min: float, r_max: float, z_min: float, z_max: float) -> cq
     return profile_face([(r, z, "straight") for r, z in corners + corners[:1]])
 
 
-def pf_coil_profiles(coils, plasma):
-    """Create winding-pack and casing profiles for rectangular PF coils."""
-    parts = []
-    outer_faces = []
-    for index, spec in enumerate(coils or (), 1):
-        center, width, height, thickness = spec
-        r, z = center
-        for value, name in ((r, "center radius"), (z, "center height")):
-            validate_number(value, name)
-        for value, name in ((width, "width"), (height, "height"), (thickness, "casing thickness")):
-            validate_positive(value, name)
-        if r - width / 2 - thickness <= 0:
-            raise ValueError(f"PF coil {index} casing must be outside the rotation axis.")
-        core = rectangle_face(r - width / 2, r + width / 2, z - height / 2, z + height / 2)
-        outer = rectangle_face(
-            r - width / 2 - thickness, r + width / 2 + thickness,
-            z - height / 2 - thickness, z + height / 2 + thickness,
-        )
-        if outer.intersect(plasma).Area() > 1e-8:
-            raise ValueError(f"PF coil {index} overlaps the plasma.")
-        if any(outer.intersect(other).Area() > 1e-8 for other in outer_faces):
-            raise ValueError(f"PF coil {index} overlaps another PF coil.")
-        outer_faces.append(outer)
-        parts.extend(((f"pf_coil_{index}", [core]), (f"pf_coil_case_{index}", outer.cut(core).Faces())))
-    return parts
+def axisymmetric_part(faces: list[cq.Face], name: str, color) -> cq.Workplane:
+    """Revolves profile faces in the XZ plane through 360 degrees around the
+    Z axis and returns the solid as a Workplane that keeps the faces.
+
+    The reactor builders take a shape with a profile out of extra_cut_shapes
+    and revolve its profile with the rest of their cross section instead, so
+    it shares faces with the parts it touches. Any CadQuery operation on the
+    Workplane returns a new one without the profile, so a moved or changed
+    shape is cut from the reactor in 3D like any other extra cut shape.
+    """
+    part = named_part(revolve_cross_section({name: faces}, 360)[name], name)
+    part.color = color
+    part._xz_profile = list(faces)
+    return part
 
 
-def validate_pf_coil_extra_shapes(coils, extra_shapes):
-    """Reject extra parts that overlap coils already present in the assembly."""
-    if not coils:
-        return
-    for extra in extra_shapes:
-        if not isinstance(extra, cq.Workplane):
-            raise TypeError(f"Extra shapes must be cadquery Workplanes, not {type(extra)}")
-        for shape in extra.vals():
-            for coil in coils:
-                if shape.intersect(coil.val()).Volume() > 1e-6:
-                    raise ValueError(f"Extra shape overlaps {coil.name}.")
+def _extra_cut_shape_key(index: int) -> str:
+    return f"extra_cut_shapes[{index}]"
+
+
+def _describe_extra_cut_shape(shape, index: int) -> str:
+    name = getattr(shape, "name", None)
+    return f"{_extra_cut_shape_key(index)} ({name})" if name else _extra_cut_shape_key(index)
+
+
+def extra_cut_profiles(extra_cut_shapes, plasma_profile: cq.Face) -> dict[str, list[cq.Face]]:
+    """Returns the profiles of the extra cut shapes made by revolving one,
+    such as poloidal_field_coil() and poloidal_field_coil_case(), keyed by
+    their place in extra_cut_shapes. Listed before the other parts in
+    revolve_cross_section, they keep any overlap with the layers, the centre
+    column and the vacuum, which are cut back to them.
+
+    Raises:
+        TypeError: if an extra cut shape is not a Workplane.
+        ValueError: if a profile overlaps the plasma or another profile, as
+            the plasma and the coils are added whole.
+    """
+    profiles = {}
+    regions = []
+    for index, shape in enumerate(extra_cut_shapes):
+        if not isinstance(shape, cq.Workplane):
+            raise TypeError(f"extra_cut_shapes should only contain cadquery Workplanes, not {type(shape)}")
+        faces = getattr(shape, "_xz_profile", None)
+        if faces is None:
+            continue
+        description = _describe_extra_cut_shape(shape, index)
+        region = cq.Compound.makeCompound(faces)
+        if region.intersect(plasma_profile).Area() > 1e-6:
+            raise ValueError(f"{description} overlaps the plasma.")
+        for other_description, other_region in regions:
+            if region.intersect(other_region).Area() > 1e-6:
+                raise ValueError(f"{description} overlaps {other_description}.")
+        regions.append((description, region))
+        profiles[_extra_cut_shape_key(index)] = list(faces)
+    return profiles
+
+
+def place_extra_cut_shapes(extra_cut_shapes, solids, location: cq.Location):
+    """Swaps each extra cut shape that was revolved with the cross section
+    for its solids from it, moved by location.
+
+    Returns:
+        the extra cut shapes, to add to the assembly, and the ones that were
+        not revolved with the cross section, which are still cut from the
+        reactor in 3D.
+
+    Raises:
+        ValueError: if one of the shapes cut in 3D overlaps a revolved one,
+            as both are added whole.
+    """
+    placed, cutters, revolved = [], [], []
+    for index, shape in enumerate(extra_cut_shapes):
+        key = _extra_cut_shape_key(index)
+        if key in solids:
+            part = moved_part(named_part(solids[key], getattr(shape, "name", None)), location)
+            placed.append(part)
+            revolved.append((_describe_extra_cut_shape(shape, index), cq.Compound.makeCompound(part.vals())))
+        else:
+            placed.append(shape)
+            cutters.append((index, shape))
+    for index, shape in cutters:
+        for value in shape.vals():
+            if not isinstance(value, cq.Shape):
+                continue
+            box = value.BoundingBox()
+            for description, part in revolved:
+                if bounding_boxes_overlap(box, part.BoundingBox()) and value.intersect(part).Volume() > 1e-6:
+                    raise ValueError(f"{_describe_extra_cut_shape(shape, index)} overlaps {description}.")
+    return placed, [shape for _, shape in cutters]
 
 
 def _compound(shapes) -> TopoDS_Compound:

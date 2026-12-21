@@ -28,8 +28,13 @@ from ..workplanes.blanket_from_plasma import blanket_from_plasma_points, offset_
 from ..workplanes.plasma_simplified import plasma_simplified_points
 from .assembly import Assembly
 from .cross_section import (
-    moved_part, named_part, pf_coil_profiles, profile_face, rectangle_face, revolve_cross_section,
-    validate_pf_coil_extra_shapes,
+    extra_cut_profiles,
+    moved_part,
+    named_part,
+    place_extra_cut_shapes,
+    profile_face,
+    rectangle_face,
+    revolve_cross_section,
 )
 from .poloidal import (
     SegmentBuild,
@@ -377,7 +382,6 @@ def spherical_tokamak_from_plasma(
     poloidal_build: SegmentBuild | None = None,
     toroidal_build: SegmentBuild | None = None,
     rotation_start_angle: float = 0.0,
-    poloidal_field_coils: Sequence[tuple[tuple[float, float], float, float, float]] | None = None,
 ) -> Assembly:
     """Creates a spherical tokamak fusion reactor from a radial build and plasma parameters.
 
@@ -398,11 +402,11 @@ def spherical_tokamak_from_plasma(
             are named "<original part name>_1", "<original part name>_2", and so on,
             numbered by height, then distance from the z axis, then angle around it.
             The vacuum remains one assembly part even if a cut leaves it with multiple solids.
-        poloidal_field_coils: Optional rectangular coils specified as
-            ((radius, height), winding_width, winding_height, casing_thickness).
-            Dimensions are in cm. Each coil and its case are revolved with the
-            reactor and named pf_coil_N and pf_coil_case_N. Coils must not
-            overlap each other, the plasma, or extra shapes. Their rotation follows the reactor.
+            Coils made by poloidal_field_coil() and poloidal_field_coil_case() are
+            built from their profiles with the rest of the cross section instead, so
+            they share faces with the parts they touch and are revolved by
+            rotation_angle from rotation_start_angle like the rest of the reactor.
+            They must not overlap the plasma, each other or the other extra cut shapes.
         extra_intersect_shapes: A list of extra shapes to intersect the reactor with. Defaults to [].
             The intersect shapes are also cut out of the layers, so they can split a
             layer or segment into numbered parts in the same way as extra_cut_shapes.
@@ -474,7 +478,6 @@ def spherical_tokamak_from_plasma(
         colors=colors,
         poloidal_build=poloidal_build,
         toroidal_build=toroidal_build,
-        poloidal_field_coils=poloidal_field_coils,
     )
 
 
@@ -489,7 +492,6 @@ def spherical_tokamak(
     poloidal_build: SegmentBuild | None = None,
     toroidal_build: SegmentBuild | None = None,
     rotation_start_angle: float = 0.0,
-    poloidal_field_coils: Sequence[tuple[tuple[float, float], float, float, float]] | None = None,
 ) -> Assembly:
     """Creates a spherical tokamak fusion reactor from a radial build and vertical build.
 
@@ -515,11 +517,11 @@ def spherical_tokamak(
             are named "<original part name>_1", "<original part name>_2", and so on,
             numbered by height, then distance from the z axis, then angle around it.
             The vacuum remains one assembly part even if a cut leaves it with multiple solids.
-        poloidal_field_coils: Optional rectangular coils specified as
-            ((radius, height), winding_width, winding_height, casing_thickness).
-            Dimensions are in cm. Coils and cases are named pf_coil_N and
-            pf_coil_case_N and follow the reactor's rotation. They must not
-            overlap each other, the plasma, or extra shapes.
+            Coils made by poloidal_field_coil() and poloidal_field_coil_case() are
+            built from their profiles with the rest of the cross section instead, so
+            they share faces with the parts they touch and are revolved by
+            rotation_angle from rotation_start_angle like the rest of the reactor.
+            They must not overlap the plasma, each other or the other extra cut shapes.
         extra_intersect_shapes: A list of extra shapes to intersect the reactor with. Defaults to [].
             The intersect shapes are also cut out of the layers, so they can split a
             layer or segment into numbered parts in the same way as extra_cut_shapes.
@@ -650,16 +652,14 @@ def spherical_tokamak(
 
     # the parts are made from one cross section so that neighbours share
     # their faces, listed in the order that keeps any small overlap: the
+    # extra cut shapes made from a profile (the poloidal field coils), the
     # centre column, the blanket layers from the plasma outwards, the plasma
     # and the vacuum
     profiles = (
         [faces for _, faces in column_profiles] + [faces for _, faces, _ in layer_profiles] + [[plasma_profile], vacuum]
     )
-    coil_profiles = pf_coil_profiles(poloidal_field_coils, plasma_profile)
-    cross_section = {name: faces for name, faces in coil_profiles}
-    cross_section.update(enumerate(profiles))
-    solids = revolve_cross_section(cross_section, rotation_angle)
-    coils = [named_part(solids[name], name) for name, _ in coil_profiles]
+    cut_profiles = extra_cut_profiles(extra_cut_shapes, plasma_profile)
+    solids = revolve_cross_section({**cut_profiles, **dict(enumerate(profiles))}, rotation_angle)
     inner_radial_build = [named_part(solids[index], name) for index, (name, _) in enumerate(column_profiles)]
     blanket_layers = [
         named_part(solids[len(column_profiles) + index], name, layer_name)
@@ -680,26 +680,23 @@ def spherical_tokamak(
     # the reactor is built from 0 degrees then moved to rotation_start_angle,
     # before the extra shapes are applied as they are given in their final position
     rotation = cq.Location(cq.Vector(0, 0, 0), cq.Vector(0, 0, 1), rotation_start_angle)
-    coils = [moved_part(entry, rotation) for entry in coils]
-    validate_pf_coil_extra_shapes(coils, [*extra_cut_shapes, *extra_intersect_shapes])
     plasma = moved_part(plasma, rotation)
     vacuum = moved_part(vacuum, rotation)
     inner_radial_build = [moved_part(entry, rotation) for entry in inner_radial_build]
     blanket_layers = [moved_part(entry, rotation) for entry in blanket_layers]
+    # the coils revolved with the cross section are already cut out of the
+    # layers and the vacuum, so only the other extra cut shapes cut them in 3D
+    extra_cut_shapes, cutters_3d = place_extra_cut_shapes(extra_cut_shapes, solids, rotation)
 
     cut_names, intersect_names, layer_names = get_assembly_names(
         extra_cut_shapes, extra_intersect_shapes, inner_radial_build, blanket_layers
     )
 
     validate_unique_assembly_names(
-        [*(entry.name for entry in coils), *cut_names, *intersect_names, *layer_names, "plasma", VACUUM_NAME],
-        "spherical_tokamak()",
+        [*cut_names, *intersect_names, *layer_names, "plasma", VACUUM_NAME], "spherical_tokamak()"
     )
 
     my_assembly = Assembly()
-
-    for entry in coils:
-        my_assembly.add(entry, name=entry.name, color=cq.Color(*resolve_assembly_color(entry.name, None, colors)))
 
     for entry, name in zip(extra_cut_shapes, cut_names):
         if not isinstance(entry, cq.Workplane):
@@ -727,12 +724,12 @@ def spherical_tokamak(
             # the cut shapes are parts of the assembly and the earlier intersect shapes have
             # already taken their share of the reactor, so both are removed to avoid overlaps
             reactor_entry_intersection = cut_with_shapes(
-                reactor_entry_intersection, [*extra_cut_shapes, *extra_intersect_shapes[:index]]
+                reactor_entry_intersection, [*cutters_3d, *extra_intersect_shapes[:index]]
             )
             my_assembly.add(reactor_entry_intersection, name=name, color=cq.Color(*resolve_assembly_color(name, None, colors)))
 
     # cut the core layers with any extra shapes (a no-op when there are none)
-    cutters = extra_cut_shapes + extra_intersect_shapes
+    cutters = [*cutters_3d, *extra_intersect_shapes]
     radial_layer_names = []
     for entry, name in zip(inner_radial_build + blanket_layers, layer_names):
         # pieces of a segmented layer share the color of the layer they came from
@@ -750,7 +747,7 @@ def spherical_tokamak(
     # the extra cut shapes are added whole and can reach into the vacuum, the
     # extra intersect shapes only take parts of the layers. Keep the vacuum as
     # one semantic part even if a cutter gives it several solids.
-    vacuum = named_part(cut_vacuum(vacuum.vals(), extra_cut_shapes, plasma), VACUUM_NAME)
+    vacuum = named_part(cut_vacuum(vacuum.vals(), cutters_3d, plasma), VACUUM_NAME)
     my_assembly.add(vacuum, name=VACUUM_NAME, color=cq.Color(*resolve_assembly_color(VACUUM_NAME, None, colors)))
 
     my_assembly.elongation = elongation

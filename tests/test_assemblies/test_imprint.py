@@ -139,16 +139,13 @@ def with_pf_coils():
     for case_thickness, size, center_point in zip(
         [10, 15, 15, 10], [20, 50, 50, 20], [(500, 300), (560, 100), (560, -100), (500, -300)]
     ):
-        coils.append(
-            paramak.poloidal_field_coil(height=size, width=size, center_point=center_point, rotation_angle=180)
-        )
+        coils.append(paramak.poloidal_field_coil(height=size, width=size, center_point=center_point))
         coils.append(
             paramak.poloidal_field_coil_case(
                 coil_height=size,
                 coil_width=size,
                 casing_thickness=case_thickness,
                 center_point=center_point,
-                rotation_angle=180,
             )
         )
     return spherical_tokamak_from_plasma(rotation_angle=180, extra_cut_shapes=coils)
@@ -164,11 +161,9 @@ def with_pf_coils_across_layers():
     # shoulder, and across layer_3/layer_4 with the case reaching into the
     # gap in front of the first wall
     for center_point in [(800, 0), (733, 238), (595, 251)]:
-        coils.append(paramak.poloidal_field_coil(height=30, width=30, center_point=center_point, rotation_angle=180))
+        coils.append(paramak.poloidal_field_coil(height=30, width=30, center_point=center_point))
         coils.append(
-            paramak.poloidal_field_coil_case(
-                coil_height=30, coil_width=30, casing_thickness=8, center_point=center_point, rotation_angle=180
-            )
+            paramak.poloidal_field_coil_case(coil_height=30, coil_width=30, casing_thickness=8, center_point=center_point)
         )
     return tokamak(extra_cut_shapes=coils)
 

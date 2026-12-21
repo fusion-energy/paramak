@@ -4,15 +4,12 @@ extra_cut_shapes = []
 for case_thickness, height, width, center_point in zip(
     [10, 15, 15, 10], [20, 50, 50, 20], [20, 50, 50, 20], [(700, 300), (800, 100), (800, -100), (700, -300)]
 ):
-    extra_cut_shapes.append(
-        paramak.poloidal_field_coil(height=height, width=width, center_point=center_point, rotation_angle=180)
-    )
+    extra_cut_shapes.append(paramak.poloidal_field_coil(height=height, width=width, center_point=center_point))
     extra_cut_shapes.append(
         paramak.poloidal_field_coil_case(
             coil_height=height,
             coil_width=width,
             casing_thickness=case_thickness,
-            rotation_angle=180,
             center_point=center_point,
         )
     )
@@ -50,4 +47,3 @@ my_reactor = paramak.tokamak(
 
 my_reactor.export("tokamak_with_pf_magnets.step")
 print("Saved as tokamak_with_pf_magnets.step")
-

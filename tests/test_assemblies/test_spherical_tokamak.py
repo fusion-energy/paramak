@@ -25,17 +25,12 @@ def test_transport_with_magnets(rotation_angle):
         [20, 50],
         [(500, 300), (590, 100)],
     ):
-        poloidal_field_coils.append(
-            paramak.poloidal_field_coil(
-                height=height, width=width, center_point=center_point, rotation_angle=rotation_angle
-            )
-        )
+        poloidal_field_coils.append(paramak.poloidal_field_coil(height=height, width=width, center_point=center_point))
         poloidal_field_coils.append(
             paramak.poloidal_field_coil_case(
                 coil_height=height,
                 coil_width=width,
                 casing_thickness=case_thickness,
-                rotation_angle=rotation_angle,
                 center_point=center_point,
             )
         )

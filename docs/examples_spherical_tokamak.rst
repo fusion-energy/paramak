@@ -166,6 +166,7 @@ Spherical tokamak with poloidal field coils
 
 - All reactors support adding a sequence of CadQuery shapes (e.g. workplanes) to the reactor using the extra_cut_shapes argument.
 - This example adds PF coils to a spherical_tokamak_from_plasma reactor but any other reactor would also work.
+- PF coils and cases made with ``poloidal_field_coil()`` and ``poloidal_field_coil_case()`` are built from their 2D profiles with the rest of the reactor cross section, so they share faces with the layers they touch and follow the reactor's ``rotation_angle`` and ``rotation_start_angle``.
 
 
 .. cadquery::
@@ -180,17 +181,12 @@ Spherical tokamak with poloidal field coils
         [10, 15, 15, 10], [20, 50, 50, 20], [20, 50, 50, 20],
         [(500, 300), (560, 100), (560, -100), (500, -300)]
     ):
-        extra_cut_shapes.append(
-            paramak.poloidal_field_coil(
-                height=height, width=width, center_point=center_point, rotation_angle=270
-            )
-        )
+        extra_cut_shapes.append(paramak.poloidal_field_coil(height=height, width=width, center_point=center_point))
         extra_cut_shapes.append(
             paramak.poloidal_field_coil_case(
                 coil_height=height,
                 coil_width=width,
                 casing_thickness=case_thickness,
-                rotation_angle=270,
                 center_point=center_point,
             )
         )

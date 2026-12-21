@@ -145,8 +145,6 @@ WORKPLANES = [
     (paramak.cutting_wedge, dict(height=10, radius=100)),
     (paramak.dished_vacuum_vessel, dict()),
     (paramak.plasma_simplified, dict()),
-    (paramak.poloidal_field_coil, dict(height=10, width=10, center_point=(100, 0))),
-    (paramak.poloidal_field_coil_case, dict(coil_height=10, coil_width=10, casing_thickness=2, center_point=(100, 0))),
     (paramak.revolved_shape, dict(points=[(10, 0, "straight"), (20, 0, "straight"), (20, 10, "straight")])),
     (paramak.toroidal_field_coil_princeton_d, dict()),
     (paramak.toroidal_field_coil_rectangle, dict()),

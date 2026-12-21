@@ -174,6 +174,7 @@ Tokamak with poloidal field coils
 - All reactors support adding a sequence of CadQuery shapes (e.g. workplanes) to the reactor using the extra_cut_shapes argument.
 - When a cut splits a layer or segment into several solids, the parts are renamed ``<name>_1``, ``<name>_2`` and so on (for example ``layer_3`` becomes ``layer_3_1`` and ``layer_3_2``). Material tags mapped by part name for cad-to-dagmc or openmc must be updated to match.
 - This example adds PF coils to a tokamak_from_plasma reactor but any other reactor would also work.
+- PF coils and cases made with ``poloidal_field_coil()`` and ``poloidal_field_coil_case()`` are built from their 2D profiles with the rest of the reactor cross section, so they share faces with the layers they touch and follow the reactor's ``rotation_angle`` and ``rotation_start_angle``. They must not overlap the plasma, each other or the other extra cut shapes.
 
 .. cadquery::
     :select: result
@@ -187,17 +188,12 @@ Tokamak with poloidal field coils
         [10, 15, 15, 10], [20, 50, 50, 20], [20, 50, 50, 20],
         [(730, 370), (810, 235), (810, -235), (730, -370)]
     ):
-        extra_cut_shapes.append(
-            paramak.poloidal_field_coil(
-                height=height, width=width, center_point=center_point, rotation_angle=180
-            )
-        )
+        extra_cut_shapes.append(paramak.poloidal_field_coil(height=height, width=width, center_point=center_point))
         extra_cut_shapes.append(
             paramak.poloidal_field_coil_case(
                 coil_height=height,
                 coil_width=width,
                 casing_thickness=case_thickness,
-                rotation_angle=180,
                 center_point=center_point,
             )
         )
@@ -581,17 +577,12 @@ Tokamak with several customizations
         [10, 15, 15, 10], [20, 50, 50, 20], [20, 50, 50, 20],
         [(730, 370), (810, 235), (810, -235), (730, -370)]
     ):
-        extra_cut_shapes.append(
-            paramak.poloidal_field_coil(
-                height=height, width=width, center_point=center_point, rotation_angle=180
-            )
-        )
+        extra_cut_shapes.append(paramak.poloidal_field_coil(height=height, width=width, center_point=center_point))
         extra_cut_shapes.append(
             paramak.poloidal_field_coil_case(
                 coil_height=height,
                 coil_width=width,
                 casing_thickness=case_thickness,
-                rotation_angle=180,
                 center_point=center_point,
             )
         )
@@ -759,7 +750,6 @@ Naming tokamak with several customizations
                 height=height, 
                 width=width, 
                 center_point=center_point, 
-                rotation_angle=180, 
                 name="poloidal_coil"  # Default would be "poloidal_field_coil"
             )
         )
@@ -768,7 +758,6 @@ Naming tokamak with several customizations
                 coil_height=height,
                 coil_width=width,
                 casing_thickness=case_thickness,
-                rotation_angle=180,
                 center_point=center_point,
                 name="poloidal_coil_case",  # Default would be "poloidal_field_coil_case"
             )
@@ -838,8 +827,7 @@ Naming tokamak with several customizations
             paramak.poloidal_field_coil(
                 height=height, 
                 width=width, 
-                center_point=center_point, 
-                rotation_angle=180,
+                center_point=center_point,
             )
         )
         extra_cut_shapes.append(
@@ -847,7 +835,6 @@ Naming tokamak with several customizations
                 coil_height=height,
                 coil_width=width,
                 casing_thickness=case_thickness,
-                rotation_angle=180,
                 center_point=center_point,
             )
         )

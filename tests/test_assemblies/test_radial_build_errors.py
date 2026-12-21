@@ -16,7 +16,7 @@ def test_tokamak_without_extra_inboard_layers():
 
 
 def test_tokamak_without_extra_inboard_layers_and_intersect_shape():
-    divertor = paramak.poloidal_field_coil(height=100, width=100, center_point=(250, -200), rotation_angle=90)
+    divertor = paramak.poloidal_field_coil(height=100, width=100, center_point=(250, -200))
     reactor = paramak.tokamak_from_plasma(
         radial_build=[(L.GAP, 100), (L.SOLID, 20), (L.GAP, 10), (L.PLASMA, 200), (L.GAP, 10), (L.SOLID, 20)],
         rotation_angle=90,
