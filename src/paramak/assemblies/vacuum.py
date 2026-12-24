@@ -69,10 +69,15 @@ def cut_vacuum(solids, cutters, plasma, tolerance: float = 1e-3) -> list[cq.Soli
     """
 
     def shape(item):
-        return item.val() if isinstance(item, cq.Workplane) else item
+        if not isinstance(item, cq.Workplane):
+            return item
+        values = item.vals()
+        return values[0] if len(values) == 1 else cq.Compound.makeCompound(values)
 
-    if not cutters:
-        return list(solids)
+    # coils revolved with the cross section can split the vacuum with no cutters
+    solids = [solid for item in solids for solid in item.Solids()]
+    if not cutters and len(solids) == 1:
+        return solids
     plasma = shape(plasma)
     vacuum = solids[0] if len(solids) == 1 else cq.Compound.makeCompound(solids)
     # one shape at a time, cutting them all at once also intersects the

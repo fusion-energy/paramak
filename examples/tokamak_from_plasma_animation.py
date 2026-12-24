@@ -100,7 +100,6 @@ def create_reactor(
     divertor_radius = major_radius + minor_radius * np.cos(theta + triangularity * np.sin(theta))
     outer_blanket_thickness = sum([layer[1] for layer in radial_build[2:6]])
     pf_radial_position = divertor_radius + outer_blanket_thickness + 40
-    reactor_height = 0.5*elongation * radial_build[6][1] + outer_blanket_thickness
 
     # makes a rectangle that overlaps the lower blanket under the plasma
     # the intersection of this and the layers will form the lower divertor
@@ -125,17 +124,22 @@ def create_reactor(
         azimuthal_placement_angles=np.linspace(0, 180, n_tf_coils)
     )
 
+    # the upper and lower coils sit just above and below the tf coils, as
+    # coils that overlap them are rejected
+    tf_height = cq.Compound.makeCompound(tf_coils.vals()).BoundingBox().zmax
+    pf_height = tf_height + 15 + 10 + 20 / 2
+
     coils = [tf_coils]
     for case_thickness, height, width, center_point in zip(
         [10, 15, 15, 10],
         [20, 50, 50, 20],
         [20, 50, 50, 20],
         [
-            (pf_radial_position, reactor_height),
+            (pf_radial_position, pf_height),
             # outboard coils sit outside the tf coil outer leg
             (tf_r2+40+15+50/2, 150*coil_height_factor),
             (tf_r2+40+15+50/2, -150*coil_height_factor),
-            (pf_radial_position, -reactor_height)
+            (pf_radial_position, -pf_height)
         ]
     ):
         coils.append(
