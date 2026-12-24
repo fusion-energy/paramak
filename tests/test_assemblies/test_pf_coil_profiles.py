@@ -104,6 +104,33 @@ def test_moved_coil_is_cut_in_3d():
     assert_imprints_without_overlaps(reactor)
 
 
+def test_coil_changed_in_place_keeps_the_added_shape():
+    "Workplane.add changes the coil itself, so its profile no longer describes all of it"
+    coil = paramak.poloidal_field_coil(height=30, width=30, center_point=(800, 0))
+    coil.add(paramak.poloidal_field_coil(height=30, width=30, center_point=(733, 238)))
+    reactor = paramak.tokamak_from_plasma(
+        radial_build=TOKAMAK_FROM_PLASMA_RADIAL_BUILD, elongation=2, rotation_angle=180, extra_cut_shapes=[coil]
+    )
+    shapes = parts(reactor)
+    assert volume(shapes["poloidal_field_coil_1"]) == pytest.approx(30 * 30 * (800 + 733) * math.pi)
+    assert_imprints_without_overlaps(reactor)
+
+
+@pytest.mark.parametrize("move", [False, True])
+def test_vacuum_pocket_sealed_off_by_a_coil_is_dropped(move):
+    "the vacuum is the same whether the coil is built in the cross section or cut in 3D"
+    # reaches from the centre column to the first wall, above the plasma
+    coil = paramak.poloidal_field_coil(height=8, width=300, center_point=(223, 315))
+    if move:
+        coil = coil.translate((0, 0, 0))
+    reactor = paramak.spherical_tokamak_from_plasma(
+        radial_build=SPHERICAL_RADIAL_BUILD, elongation=2, rotation_angle=180, extra_cut_shapes=[coil]
+    )
+    vacuum = parts(reactor)["vacuum"]
+    assert len(vacuum.Solids()) == 1
+    assert vacuum.BoundingBox().zmax == pytest.approx(315 - 8 / 2, abs=1e-3)
+
+
 def test_intersect_shape_next_to_a_coil_is_allowed():
     "intersect shapes only take from the layers, which already have the coil cut out"
     divertor = cq.Workplane("XY").box(200, 200, 200).translate((800, 0, 0))
@@ -155,6 +182,16 @@ def test_revolved_like_reactor(coil_angles, reactor_angles, expected):
     [
         (lambda: [*coil_and_case((800, 0)), *coil_and_case((810, 0))], r"extra_cut_shapes\[2\].*overlaps"),
         (lambda: coil_and_case((450, 0)), "overlaps the plasma"),
+        # coils with their own angles are cut in 3D and checked in the same way
+        (lambda: coil_and_case((450, 0), rotation_angle=90), "overlaps the plasma"),
+        (
+            lambda: [*coil_and_case((800, 0)), *coil_and_case((810, 0), rotation_angle=90)],
+            r"extra_cut_shapes\[2\].*overlaps",
+        ),
+        (
+            lambda: [*coil_and_case((800, 0), rotation_angle=90), *coil_and_case((810, 0), rotation_angle=90)],
+            r"extra_cut_shapes\[2\].*overlaps",
+        ),
         (
             lambda: [*coil_and_case((800, 0)), cq.Workplane("XY").box(50, 50, 50).translate((0, 800, 0))],
             r"extra_cut_shapes\[2\] overlaps extra_cut_shapes\[0\] \(poloidal_field_coil\)",

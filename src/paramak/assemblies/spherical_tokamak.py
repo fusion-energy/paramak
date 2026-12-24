@@ -688,7 +688,7 @@ def spherical_tokamak(
     blanket_layers = [moved_part(entry, rotation) for entry in blanket_layers]
     # the coils revolved with the cross section are already cut out of the
     # layers and the vacuum, so only the other extra cut shapes cut them in 3D
-    extra_cut_shapes, cutters_3d = place_extra_cut_shapes(extra_cut_shapes, solids, rotation)
+    extra_cut_shapes, cutters_3d = place_extra_cut_shapes(extra_cut_shapes, solids, rotation, plasma)
 
     cut_names, intersect_names, layer_names = get_assembly_names(
         extra_cut_shapes, extra_intersect_shapes, inner_radial_build, blanket_layers
