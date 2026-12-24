@@ -8,16 +8,17 @@ import pytest
 from cadquery.occ_impl.assembly import imprint
 
 import paramak
+from paramak.assemblies.cross_section import _revolved_like_reactor
 
 from .test_cross_section import parts, share_a_face, volume
 from .test_imprint import SPHERICAL_RADIAL_BUILD, TOKAMAK_FROM_PLASMA_RADIAL_BUILD
 
 
-def coil_and_case(center_point, size=30, casing_thickness=8):
+def coil_and_case(center_point, size=30, casing_thickness=8, **angles):
     return [
-        paramak.poloidal_field_coil(height=size, width=size, center_point=center_point),
+        paramak.poloidal_field_coil(height=size, width=size, center_point=center_point, **angles),
         paramak.poloidal_field_coil_case(
-            coil_height=size, coil_width=size, casing_thickness=casing_thickness, center_point=center_point
+            coil_height=size, coil_width=size, casing_thickness=casing_thickness, center_point=center_point, **angles
         ),
     ]
 
@@ -45,14 +46,15 @@ def test_coils_share_faces_with_case_and_layer(
         elongation=2,
         rotation_angle=rotation_angle,
         rotation_start_angle=rotation_start_angle,
-        extra_cut_shapes=coil_and_case(center),
+        extra_cut_shapes=coil_and_case(
+            center, rotation_angle=rotation_angle, rotation_start_angle=rotation_start_angle
+        ),
     )
     shapes = parts(reactor)
     coil, case = shapes["poloidal_field_coil_1"], shapes["poloidal_field_coil_case_2"]
     assert coil.isValid() and case.isValid()
     assert share_a_face(coil, case)
     assert share_a_face(case, shapes[layer])
-    # the coil follows the reactor rotation, not the 360 degrees it was made with
     assert volume(coil) == pytest.approx(30 * 30 * center[0] * math.radians(rotation_angle))
     assert_imprints_without_overlaps(reactor)
 
@@ -84,7 +86,7 @@ def test_coil_without_case():
         radial_build=TOKAMAK_FROM_PLASMA_RADIAL_BUILD,
         elongation=2,
         rotation_angle=90,
-        extra_cut_shapes=[paramak.poloidal_field_coil(height=30, width=30, center_point=(800, 0))],
+        extra_cut_shapes=[paramak.poloidal_field_coil(height=30, width=30, center_point=(800, 0), rotation_angle=90)],
     )
     shapes = parts(reactor)
     assert share_a_face(shapes["poloidal_field_coil_1"], shapes["layer_5"])
@@ -98,7 +100,7 @@ def test_moved_coil_is_cut_in_3d():
         radial_build=TOKAMAK_FROM_PLASMA_RADIAL_BUILD, elongation=2, rotation_angle=90, extra_cut_shapes=[coil]
     )
     shapes = parts(reactor)
-    assert volume(shapes["add_extra_cut_shape_1"]) == pytest.approx(30 * 30 * 800 * 2 * math.pi)
+    assert volume(shapes["add_extra_cut_shape_1"]) == pytest.approx(30 * 30 * 800 * math.pi)
     assert_imprints_without_overlaps(reactor)
 
 
@@ -109,11 +111,43 @@ def test_intersect_shape_next_to_a_coil_is_allowed():
         radial_build=TOKAMAK_FROM_PLASMA_RADIAL_BUILD,
         elongation=2,
         rotation_angle=90,
-        extra_cut_shapes=coil_and_case((800, 0)),
+        extra_cut_shapes=coil_and_case((800, 0), rotation_angle=90),
         extra_intersect_shapes=[divertor],
     )
     assert "extra_intersect_shapes_1" in reactor.names()
     assert_imprints_without_overlaps(reactor)
+
+
+def test_coil_with_its_own_angle_is_cut_in_3d():
+    "a 180 degree coil in a 270 degree reactor keeps its angle and its name"
+    reactor = paramak.tokamak_from_plasma(
+        radial_build=TOKAMAK_FROM_PLASMA_RADIAL_BUILD,
+        elongation=2,
+        rotation_angle=270,
+        extra_cut_shapes=coil_and_case((800, 0), rotation_angle=180),
+    )
+    shapes = parts(reactor)
+    assert volume(shapes["poloidal_field_coil_1"]) == pytest.approx(30 * 30 * 800 * math.pi)
+    assert "poloidal_field_coil_case_2" in shapes
+    assert_imprints_without_overlaps(reactor)
+
+
+@pytest.mark.parametrize(
+    "coil_angles, reactor_angles, expected",
+    [
+        ((180, 0), (180, 0), True),
+        ((90, 25), (90, 25), True),
+        ((90, -335), (90, 25), True),
+        ((360, 40), (360, 0), True),
+        ((180, 0), (270, 0), False),
+        ((90, 0), (90, 25), False),
+    ],
+)
+def test_revolved_like_reactor(coil_angles, reactor_angles, expected):
+    coil = paramak.poloidal_field_coil(
+        height=10, width=10, center_point=(100, 0), rotation_angle=coil_angles[0], rotation_start_angle=coil_angles[1]
+    )
+    assert _revolved_like_reactor(coil, *reactor_angles) is expected
 
 
 @pytest.mark.parametrize(

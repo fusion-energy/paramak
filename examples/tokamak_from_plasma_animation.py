@@ -142,12 +142,19 @@ def create_reactor(
             (pf_radial_position, -pf_height)
         ]
     ):
-        coils.append(paramak.poloidal_field_coil(height=height, width=width, center_point=center_point))
+        coils.append(
+            paramak.poloidal_field_coil(
+                height=height, width=width,
+                center_point=center_point,
+                rotation_angle=180
+            )
+        )
         coils.append(
             paramak.poloidal_field_coil_case(
                 coil_height=height,
                 coil_width=width,
                 casing_thickness=case_thickness,
+                rotation_angle=180,
                 center_point=center_point        
             )
         )

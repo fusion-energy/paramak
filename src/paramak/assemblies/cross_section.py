@@ -47,20 +47,43 @@ def rectangle_face(r_min: float, r_max: float, z_min: float, z_max: float) -> cq
     return profile_face([(r, z, "straight") for r, z in corners + corners[:1]])
 
 
-def axisymmetric_part(faces: list[cq.Face], name: str, color) -> cq.Workplane:
-    """Revolves profile faces in the XZ plane through 360 degrees around the
-    Z axis and returns the solid as a Workplane that keeps the faces.
+def axisymmetric_part(
+    faces: list[cq.Face], name: str, color, rotation_angle: float, rotation_start_angle: float
+) -> cq.Workplane:
+    """Revolves profile faces in the XZ plane around the Z axis and returns
+    the solid as a Workplane that keeps the faces and the angles.
 
-    The reactor builders take a shape with a profile out of extra_cut_shapes
-    and revolve its profile with the rest of their cross section instead, so
-    it shares faces with the parts it touches. Any CadQuery operation on the
-    Workplane returns a new one without the profile, so a moved or changed
-    shape is cut from the reactor in 3D like any other extra cut shape.
+    The reactor builders take a shape with a profile and the same
+    rotation_angle and rotation_start_angle as the reactor out of
+    extra_cut_shapes, and revolve its profile with the rest of their cross
+    section instead, so it shares faces with the parts it touches. Any
+    CadQuery operation on the Workplane returns a new one without the
+    profile, so a moved or changed shape is cut from the reactor in 3D like
+    any other extra cut shape.
+
+    Args:
+        faces: the profile faces in the XZ plane.
+        name: the name of the part.
+        color: the RGB(A) color of the part.
+        rotation_angle: the angle in degrees to revolve by.
+        rotation_start_angle: the angle in degrees the revolution starts from,
+            measured around the Z axis from the XZ plane.
     """
-    part = named_part(revolve_cross_section({name: faces}, 360)[name], name)
+    part = named_part(revolve_cross_section({name: faces}, rotation_angle, rotation_start_angle)[name], name)
     part.color = color
     part._xz_profile = list(faces)
+    part._revolution = (rotation_angle, rotation_start_angle)
     return part
+
+
+def _revolved_like_reactor(shape, rotation_angle: float, rotation_start_angle: float) -> bool:
+    """Whether a shape was revolved by the same angles as the reactor, so its
+    profile can be revolved with the reactor cross section."""
+    angle, start = shape._revolution
+    if not math.isclose(angle, rotation_angle, abs_tol=1e-9):
+        return False
+    # a full revolution covers every start angle
+    return rotation_angle >= 360 or math.isclose(math.remainder(start - rotation_start_angle, 360), 0, abs_tol=1e-9)
 
 
 def _extra_cut_shape_key(index: int) -> str:
@@ -72,12 +95,17 @@ def _describe_extra_cut_shape(shape, index: int) -> str:
     return f"{_extra_cut_shape_key(index)} ({name})" if name else _extra_cut_shape_key(index)
 
 
-def extra_cut_profiles(extra_cut_shapes, plasma_profile: cq.Face) -> dict[str, list[cq.Face]]:
+def extra_cut_profiles(
+    extra_cut_shapes, plasma_profile: cq.Face, rotation_angle: float, rotation_start_angle: float
+) -> dict[str, list[cq.Face]]:
     """Returns the profiles of the extra cut shapes made by revolving one,
-    such as poloidal_field_coil() and poloidal_field_coil_case(), keyed by
-    their place in extra_cut_shapes. Listed before the other parts in
-    revolve_cross_section, they keep any overlap with the layers, the centre
-    column and the vacuum, which are cut back to them.
+    such as poloidal_field_coil() and poloidal_field_coil_case(), that have
+    the same rotation_angle and rotation_start_angle as the reactor, keyed by
+    their place in extra_cut_shapes. A shape revolved by other angles is left
+    out and cut from the reactor in 3D as it was made.
+    Listed before the other parts in revolve_cross_section, the profiles keep
+    any overlap with the layers, the centre column and the vacuum, which are
+    cut back to them.
 
     Raises:
         TypeError: if an extra cut shape is not a Workplane.
@@ -90,7 +118,7 @@ def extra_cut_profiles(extra_cut_shapes, plasma_profile: cq.Face) -> dict[str, l
         if not isinstance(shape, cq.Workplane):
             raise TypeError(f"extra_cut_shapes should only contain cadquery Workplanes, not {type(shape)}")
         faces = getattr(shape, "_xz_profile", None)
-        if faces is None:
+        if faces is None or not _revolved_like_reactor(shape, rotation_angle, rotation_start_angle):
             continue
         description = _describe_extra_cut_shape(shape, index)
         region = cq.Compound.makeCompound(faces)

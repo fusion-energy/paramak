@@ -411,11 +411,12 @@ def tokamak_from_plasma(
             are named "<original part name>_1", "<original part name>_2", and so on,
             numbered by height, then distance from the z axis, then angle around it.
             The vacuum remains one assembly part even if a cut leaves it with multiple solids.
-            Coils made by poloidal_field_coil() and poloidal_field_coil_case() are
-            built from their profiles with the rest of the cross section instead, so
-            they share faces with the parts they touch and are revolved by
-            rotation_angle from rotation_start_angle like the rest of the reactor.
-            They must not overlap the plasma, each other or the other extra cut shapes.
+            Coils made by poloidal_field_coil() and poloidal_field_coil_case() with
+            the same rotation_angle and rotation_start_angle as the reactor are built
+            from their profiles with the rest of the cross section instead, so they
+            share faces with the parts they touch. Coils revolved by other angles
+            are cut in 3D as they were made. They must not overlap the plasma, each
+            other or the other extra cut shapes.
         extra_intersect_shapes: A list of extra shapes to intersect the reactor with. Defaults to [].
             The intersect shapes are also cut out of the layers, so they can split a
             layer or segment into numbered parts in the same way as extra_cut_shapes.
@@ -528,11 +529,12 @@ def tokamak(
             are named "<original part name>_1", "<original part name>_2", and so on,
             numbered by height, then distance from the z axis, then angle around it.
             The vacuum remains one assembly part even if a cut leaves it with multiple solids.
-            Coils made by poloidal_field_coil() and poloidal_field_coil_case() are
-            built from their profiles with the rest of the cross section instead, so
-            they share faces with the parts they touch and are revolved by
-            rotation_angle from rotation_start_angle like the rest of the reactor.
-            They must not overlap the plasma, each other or the other extra cut shapes.
+            Coils made by poloidal_field_coil() and poloidal_field_coil_case() with
+            the same rotation_angle and rotation_start_angle as the reactor are built
+            from their profiles with the rest of the cross section instead, so they
+            share faces with the parts they touch. Coils revolved by other angles
+            are cut in 3D as they were made. They must not overlap the plasma, each
+            other or the other extra cut shapes.
         extra_intersect_shapes: A list of extra shapes to intersect the reactor with. Defaults to [].
             The intersect shapes are also cut out of the layers, so they can split a
             layer or segment into numbered parts in the same way as extra_cut_shapes.
@@ -650,7 +652,7 @@ def tokamak(
     profiles = (
         [faces for _, faces in column_profiles] + [faces for _, faces, _ in layer_profiles] + [[plasma_profile], vacuum]
     )
-    cut_profiles = extra_cut_profiles(extra_cut_shapes, plasma_profile)
+    cut_profiles = extra_cut_profiles(extra_cut_shapes, plasma_profile, rotation_angle, rotation_start_angle)
     solids = revolve_cross_section({**cut_profiles, **dict(enumerate(profiles))}, rotation_angle)
     inner_radial_build = [named_part(solids[index], name) for index, (name, _) in enumerate(column_profiles)]
     blanket_layers = [
