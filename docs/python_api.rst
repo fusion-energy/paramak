@@ -9,6 +9,8 @@ Assemblies
 
 .. autofunction:: tokamak
 .. autofunction:: tokamak_from_plasma
+.. autofunction:: arc_tokamak
+.. autofunction:: arc_tokamak_from_plasma
 .. autofunction:: spherical_tokamak
 .. autofunction:: spherical_tokamak_from_plasma
 
